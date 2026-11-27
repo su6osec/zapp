@@ -45,9 +45,6 @@ swift "$ROOT_DIR/scripts/generate_dmg_bg.swift" "$BUILD_DIR/bg_1x.png" "$BUILD_D
 echo "==> Staging DMG contents..."
 /usr/bin/ditto "$APP_PATH" "$DMG_STAGING/Zapp.app"
 ln -s /Applications "$DMG_STAGING/Applications"
-if [ -f "$ROOT_DIR/Resources/Icons/Zapp.icns" ]; then
-  cp "$ROOT_DIR/Resources/Icons/Zapp.icns" "$DMG_STAGING/.VolumeIcon.icns"
-fi
 
 echo "==> Creating temporary read-write DMG for Finder layout..."
 hdiutil create \
@@ -63,11 +60,6 @@ MOUNT_INFO=$(hdiutil attach -readwrite -noverify -noautoopen "$DMG_RW")
 MOUNT_DIR=$(echo "$MOUNT_INFO" | awk -F'\t' '/\/Volumes\// {print $NF; exit}')
 DEV_NAME=$(echo "$MOUNT_INFO" | awk '/^\/dev\// {print $1; exit}')
 VOL_NAME=$(basename "$MOUNT_DIR")
-
-if [ -f "$MOUNT_DIR/.VolumeIcon.icns" ] && command -v SetFile >/dev/null 2>&1; then
-  SetFile -a C "$MOUNT_DIR" || true
-  SetFile -a V "$MOUNT_DIR/.background" || true
-fi
 
 echo "==> Applying Finder icon-view layout ($VOL_NAME)..."
 osascript <<EOF
@@ -96,6 +88,16 @@ tell application "Finder"
     end tell
 end tell
 EOF
+
+# Apply custom volume icon & hidden folder attributes AFTER Finder writes .DS_Store,
+# because macOS Finder removes .VolumeIcon.icns and clears -a C during window updates.
+SETFILE_BIN="$(command -v SetFile || echo "$DEVELOPER_DIR/usr/bin/SetFile")"
+if [ -f "$ROOT_DIR/Resources/Icons/Zapp.icns" ] && [ -x "$SETFILE_BIN" ]; then
+  cp "$ROOT_DIR/Resources/Icons/Zapp.icns" "$MOUNT_DIR/.VolumeIcon.icns"
+  "$SETFILE_BIN" -a C "$MOUNT_DIR"
+  "$SETFILE_BIN" -a V "$MOUNT_DIR/.VolumeIcon.icns"
+  "$SETFILE_BIN" -a V "$MOUNT_DIR/.background"
+fi
 
 sync
 hdiutil detach "$DEV_NAME" -quiet || hdiutil detach "$DEV_NAME" -force
