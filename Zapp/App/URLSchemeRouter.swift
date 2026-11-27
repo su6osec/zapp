@@ -8,12 +8,14 @@ enum URLSchemeRouter {
         let command = (url.host ?? url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).lowercased()
 
         if command == "onboarding" || command == "setup" {
-            OnboardingWindowController.shared.show()
+            let initialStep = AppSettings.shared.hasCompletedOnboarding ? 1 : nil
+            OnboardingWindowController.shared.show(initialStep: initialStep)
             return
         }
 
-        guard AppSettings.shared.hasCompletedOnboarding else {
-            OnboardingWindowController.shared.show()
+        guard AppSettings.shared.isSetupComplete else {
+            let initialStep = AppSettings.shared.hasCompletedOnboarding ? 1 : nil
+            OnboardingWindowController.shared.show(initialStep: initialStep)
             return
         }
 

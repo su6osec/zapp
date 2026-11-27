@@ -3,8 +3,9 @@ import Foundation
 
 @MainActor
 private func ensureOnboardingCompleted() -> Bool {
-    guard AppSettings.shared.hasCompletedOnboarding else {
-        OnboardingWindowController.shared.show()
+    guard AppSettings.shared.isSetupComplete else {
+        let initialStep = AppSettings.shared.hasCompletedOnboarding ? 1 : nil
+        OnboardingWindowController.shared.show(initialStep: initialStep)
         return false
     }
     return true

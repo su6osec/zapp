@@ -1,4 +1,5 @@
 import Cocoa
+import ApplicationServices
 import Carbon.HIToolbox
 import Combine
 import ServiceManagement
@@ -297,6 +298,23 @@ final class AppSettings: ObservableObject {
 
     @Published var hasCompletedOnboarding: Bool {
         didSet { defaults.set(hasCompletedOnboarding, forKey: "hasCompletedOnboarding") }
+    }
+
+    static var hasScreenRecordingPermission: Bool {
+        CGPreflightScreenCaptureAccess()
+    }
+
+    static var hasAccessibilityPermission: Bool {
+        AXIsProcessTrusted() || CGPreflightPostEventAccess()
+    }
+
+    static var hasRequiredPermissions: Bool {
+        hasScreenRecordingPermission && hasAccessibilityPermission
+    }
+
+    /// True only once the user has completed onboarding AND macOS grants Screen Recording + Accessibility.
+    var isSetupComplete: Bool {
+        hasCompletedOnboarding && Self.hasRequiredPermissions
     }
     @Published var launchAtLogin: Bool {
         didSet {

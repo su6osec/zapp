@@ -208,7 +208,7 @@ final class GitHubUpdateManager: NSObject, ObservableObject {
     }
 
     private func notifyUpdateAvailableIfNeeded(_ release: GitHubReleaseInfo) {
-        guard AppSettings.shared.hasCompletedOnboarding else { return }
+        guard AppSettings.shared.isSetupComplete else { return }
         guard lastNotifiedTag != release.tagName else { return }
         lastNotifiedTag = release.tagName
 

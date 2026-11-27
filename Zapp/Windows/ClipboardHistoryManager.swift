@@ -163,7 +163,7 @@ final class ClipboardHistoryStore: ObservableObject {
     func startMonitoring() {
         timer?.invalidate()
         lastObservedChangeCount = NSPasteboard.general.changeCount
-        if AppSettings.shared.hasCompletedOnboarding && entries.isEmpty {
+        if AppSettings.shared.isSetupComplete && entries.isEmpty {
             captureCurrentPasteboard(NSPasteboard.general)
         }
         if settingsObserver == nil {
@@ -174,7 +174,7 @@ final class ClipboardHistoryStore: ObservableObject {
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if AppSettings.shared.hasCompletedOnboarding && self.entries.isEmpty {
+                    if AppSettings.shared.isSetupComplete && self.entries.isEmpty {
                         self.captureCurrentPasteboard(NSPasteboard.general)
                     }
                     self.trimToMaxCount()
@@ -250,7 +250,7 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     private func pollPasteboard() {
-        guard AppSettings.shared.hasCompletedOnboarding else { return }
+        guard AppSettings.shared.isSetupComplete else { return }
         let pb = NSPasteboard.general
         let cc = pb.changeCount
         guard cc != lastObservedChangeCount else { return }

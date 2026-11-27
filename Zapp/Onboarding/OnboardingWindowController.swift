@@ -5,11 +5,18 @@ import ApplicationServices
 import ScreenCaptureKit
 import AVFoundation
 
+@MainActor
+private final class OnboardingNavigationState: ObservableObject {
+    @Published var step: Int = 0
+}
+
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     static let shared = OnboardingWindowController()
+    private let navState = OnboardingNavigationState()
 
     private init() {
-        let hosting = NSHostingController(rootView: OnboardingWizardView {
+        let nav = navState
+        let hosting = NSHostingController(rootView: OnboardingWizardView(navState: nav) {
             UserDefaults.standard.set(false, forKey: "resumeOnboardingAfterPermissions")
             OnboardingWindowController.shared.close()
         })
@@ -46,7 +53,10 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    func show() {
+    func show(initialStep: Int? = nil) {
+        if let initialStep {
+            navState.step = min(max(initialStep, 0), 3)
+        }
         // Temporarily run as a regular foreground app while Setup Guide is open so system
         // permission popups return focus to Zapp instead of un-minimizing background apps.
         if NSApp.activationPolicy() != .regular {
@@ -54,11 +64,16 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         showWindow(nil)
         centerOnScreen()
-        DispatchQueue.main.async { [weak self] in
-            self?.centerOnScreen()
-        }
+        window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, let win = self.window, win.isVisible else { return }
+            self.centerOnScreen()
+            win.orderFrontRegardless()
+            win.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     private func centerOnScreen() {
@@ -304,10 +319,15 @@ private final class PermissionsMonitor: ObservableObject {
 }
 
 private struct OnboardingWizardView: View {
+    @ObservedObject var navState: OnboardingNavigationState
     let onFinish: () -> Void
     @ObservedObject private var settings = AppSettings.shared
     @StateObject private var permissions = PermissionsMonitor()
-    @State private var step = 0
+
+    private var step: Int {
+        get { navState.step }
+        nonmutating set { navState.step = newValue }
+    }
 
     private let stepTitles = ["Welcome", "Permissions", "Shortcuts", "Preferences"]
 

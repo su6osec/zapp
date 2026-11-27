@@ -7,8 +7,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var checkmarkRevertWorkItem: DispatchWorkItem?
     private var isAllowingQuit = false
 
+    private func showOnboardingWizard() {
+        let initialStep = AppSettings.shared.hasCompletedOnboarding ? 1 : nil
+        OnboardingWindowController.shared.show(initialStep: initialStep)
+    }
+
     func applicationWillFinishLaunching(_ notification: Notification) {
         enforceSingleInstance()
+        let shouldResume = UserDefaults.standard.bool(forKey: "resumeOnboardingAfterPermissions")
+        if !AppSettings.shared.isSetupComplete || shouldResume {
+            NSApp.setActivationPolicy(.regular)
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,10 +61,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             name: .zappPrepareForUpdateRelaunch,
             object: nil
         )
+        DistributedNotificationCenter.default().addObserver(
+            self,
+            selector: #selector(handleExternalShowOnboarding),
+            name: Notification.Name("com.opensource.zapp.showOnboarding"),
+            object: nil
+        )
 
         let shouldResumeOnboarding = UserDefaults.standard.bool(forKey: "resumeOnboardingAfterPermissions")
-        if !AppSettings.shared.hasCompletedOnboarding || shouldResumeOnboarding {
-            OnboardingWindowController.shared.show()
+        if !AppSettings.shared.isSetupComplete || shouldResumeOnboarding {
+            showOnboardingWizard()
         } else {
             GitHubUpdateManager.shared.startMonitoring()
         }
@@ -66,8 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             if url.scheme?.lowercased() == "zapp" {
                 URLSchemeRouter.handle(url)
             } else if url.isFileURL {
-                guard AppSettings.shared.hasCompletedOnboarding else {
-                    OnboardingWindowController.shared.show()
+                guard AppSettings.shared.isSetupComplete else {
+                    showOnboardingWizard()
                     return
                 }
                 CaptureEngine.shared.openFile(url: url)
@@ -76,8 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !AppSettings.shared.hasCompletedOnboarding {
-            OnboardingWindowController.shared.show()
+        if !AppSettings.shared.isSetupComplete {
+            showOnboardingWizard()
             return true
         }
         CaptureEngine.shared.bringEditorToFrontOrOpenLatest()
@@ -85,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if isAllowingQuit || !AppSettings.shared.hasCompletedOnboarding || UserDefaults.standard.bool(forKey: "resumeOnboardingAfterPermissions") {
+        if isAllowingQuit || !AppSettings.shared.isSetupComplete || UserDefaults.standard.bool(forKey: "resumeOnboardingAfterPermissions") {
             return .terminateNow
         }
 
@@ -165,8 +180,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 .filter { $0.processIdentifier != currentPID && !$0.isTerminated }
         }
         if let existing = others.first {
+            // If Zapp.app on disk was replaced/reinstalled while an older instance stayed alive,
+            // terminate the older background process so the newly opened bundle launches cleanly.
+            let sameBundle = existing.bundleURL?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+            var binaryUpdatedAfterLaunch = false
+            if let execURL = Bundle.main.executableURL,
+               let attrs = try? FileManager.default.attributesOfItem(atPath: execURL.path),
+               let modDate = attrs[.modificationDate] as? Date,
+               let launchDate = existing.launchDate,
+               modDate > launchDate {
+                binaryUpdatedAfterLaunch = true
+            }
+            if !sameBundle || binaryUpdatedAfterLaunch {
+                for stale in others {
+                    stale.terminate()
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+                for stale in others where !stale.isTerminated {
+                    stale.forceTerminate()
+                }
+                return
+            }
+
+            DistributedNotificationCenter.default().post(
+                name: Notification.Name("com.opensource.zapp.showOnboarding"),
+                object: nil
+            )
             existing.activate(options: [.activateAllWindows])
             NSApp.terminate(nil)
+        }
+    }
+
+    @objc private func handleExternalShowOnboarding() {
+        if !AppSettings.shared.isSetupComplete {
+            showOnboardingWizard()
         }
     }
 
@@ -181,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         updateStatusBarVisibility()
         updateStatusBarAppearance()
         updateActivationPolicy()
-        if AppSettings.shared.hasCompletedOnboarding {
+        if AppSettings.shared.isSetupComplete {
             GitHubUpdateManager.shared.startMonitoring()
         }
     }
@@ -239,7 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             button.title = recorder.isPaused ? " ❚❚ \(timeStr)" : " \(timeStr)"
             button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
             button.toolTip = "Zapp Recording"
-        } else if AppSettings.shared.hasCompletedOnboarding,
+        } else if AppSettings.shared.isSetupComplete,
                   let release = GitHubUpdateManager.shared.availableRelease {
             item.length = NSStatusItem.variableLength
             button.imagePosition = .imageRight
@@ -276,7 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func statusBarClicked(_ sender: NSStatusBarButton) {
-        if !AppSettings.shared.hasCompletedOnboarding {
+        if !AppSettings.shared.isSetupComplete {
             popStatusMenu()
             return
         }
@@ -395,11 +442,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return
         }
 
-        let unlocked = AppSettings.shared.hasCompletedOnboarding
+        let unlocked = AppSettings.shared.isSetupComplete
         if !unlocked {
-            let notice = NSMenuItem(title: "Finish Setup Guide to Unlock Features", action: nil, keyEquivalent: "")
+            let noticeTitle = AppSettings.shared.hasCompletedOnboarding
+                ? "Grant Required Permissions in Setup Guide…"
+                : "Finish Setup Guide to Unlock Features"
+            let notice = NSMenuItem(title: noticeTitle, action: #selector(menuOpenOnboarding), keyEquivalent: "")
             notice.image = templateSymbol("lock.fill")
-            notice.isEnabled = false
+            notice.isEnabled = true
             statusMenu.addItem(notice)
             statusMenu.addItem(.separator())
         } else if let release = GitHubUpdateManager.shared.availableRelease {
@@ -518,7 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
         }
         item.image = templateSymbol(symbol)
-        item.isEnabled = AppSettings.shared.hasCompletedOnboarding
+        item.isEnabled = AppSettings.shared.isSetupComplete
         statusMenu.addItem(item)
     }
 
@@ -559,7 +609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        if AppSettings.shared.hasCompletedOnboarding {
+        if AppSettings.shared.isSetupComplete {
             appMenu.addItem(NSMenuItem(title: "About Zapp", action: #selector(menuOpenAbout), keyEquivalent: ""))
             appMenu.addItem(.separator())
             appMenu.addItem(NSMenuItem(title: "Settings…", action: #selector(menuOpenSettings), keyEquivalent: ","))
@@ -616,8 +666,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     // MARK: - Action Handlers
 
     private func handleHotkeyAction(_ action: HotkeyAction) {
-        guard AppSettings.shared.hasCompletedOnboarding else {
-            OnboardingWindowController.shared.show()
+        guard AppSettings.shared.isSetupComplete else {
+            showOnboardingWizard()
             return
         }
         switch action {
@@ -636,7 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        if !AppSettings.shared.hasCompletedOnboarding {
+        if !AppSettings.shared.isSetupComplete {
             let allowed: [Selector?] = [
                 #selector(NSApplication.terminate(_:)),
                 #selector(menuForceQuit),
@@ -647,13 +697,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return menuItem.isEnabled
     }
 
-    @objc private func menuCaptureArea() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureArea() }
-    @objc private func menuCaptureFullscreen() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureFullscreen() }
-    @objc private func menuCaptureWindow() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureWindow() }
-    @objc private func menuCaptureScroll() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureScrolling() }
-    @objc private func menuCaptureRecord() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureQuickRecord() }
-    @objc private func menuRecordWindow() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureRecordWindow() }
-    @objc private func menuRecordFullscreen() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureRecordFullscreen() }
+    @objc private func menuCaptureArea() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureArea() }
+    @objc private func menuCaptureFullscreen() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureFullscreen() }
+    @objc private func menuCaptureWindow() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureWindow() }
+    @objc private func menuCaptureScroll() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureScrolling() }
+    @objc private func menuCaptureRecord() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureQuickRecord() }
+    @objc private func menuRecordWindow() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureRecordWindow() }
+    @objc private func menuRecordFullscreen() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureRecordFullscreen() }
     @objc private func menuTogglePauseRecording() { CaptureEngine.shared.activeRecorder?.togglePause() }
     @objc private func menuStopRecording() { CaptureEngine.shared.captureQuickRecord() }
     @objc private func menuSelectRecordDrawTool(_ sender: NSMenuItem) {
@@ -662,13 +712,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         CaptureEngine.shared.activeRecorder?.setDrawTool(all[sender.tag])
     }
     @objc private func menuClearRecordDrawings() { CaptureEngine.shared.activeRecorder?.clearDrawings() }
-    @objc private func menuCaptureOCR() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureOCRArea() }
-    @objc private func menuColorEyedropper() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.captureColorEyedropper() }
-    @objc private func menuCaptureLibrary() { guard AppSettings.shared.hasCompletedOnboarding else { return }; HistoryLibraryWindowController.shared.show() }
-    @objc private func menuClipboardHistory() { guard AppSettings.shared.hasCompletedOnboarding else { return }; ClipboardManagerWindowController.shared.show() }
+    @objc private func menuCaptureOCR() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureOCRArea() }
+    @objc private func menuColorEyedropper() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureColorEyedropper() }
+    @objc private func menuCaptureLibrary() { guard AppSettings.shared.isSetupComplete else { return }; HistoryLibraryWindowController.shared.show() }
+    @objc private func menuClipboardHistory() { guard AppSettings.shared.isSetupComplete else { return }; ClipboardManagerWindowController.shared.show() }
     @objc private func menuUnpinAllFloating() { PinnedWindowController.closeAllPins() }
     @objc private func menuToggleWebcamBubble() {
-        guard AppSettings.shared.hasCompletedOnboarding else { return }
+        guard AppSettings.shared.isSetupComplete else { return }
         if WebcamBubbleController.shared.isVisible {
             WebcamBubbleController.shared.hide()
         } else {
@@ -683,14 +733,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             WebcamBubbleController.shared.show()
         }
     }
-    @objc private func menuRepeatArea() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.repeatLastArea() }
-    @objc private func menuAddCapture() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.addCaptureOntoActiveEditor() }
-    @objc private func menuLoadClipboard() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.loadFromClipboard() }
-    @objc private func menuOpenFile() { guard AppSettings.shared.hasCompletedOnboarding else { return }; CaptureEngine.shared.openFilePanel() }
-    @objc private func menuOpenSettings() { guard AppSettings.shared.hasCompletedOnboarding else { return }; SettingsWindowController.shared.show() }
-    @objc private func menuOpenAbout() { guard AppSettings.shared.hasCompletedOnboarding else { return }; AboutUpdateWindowController.shared.show() }
-    @objc private func menuInstallUpdate() { guard AppSettings.shared.hasCompletedOnboarding else { return }; GitHubUpdateManager.shared.downloadAndInstallUpdate() }
-    @objc private func menuOpenOnboarding() { OnboardingWindowController.shared.show() }
+    @objc private func menuRepeatArea() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.repeatLastArea() }
+    @objc private func menuAddCapture() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.addCaptureOntoActiveEditor() }
+    @objc private func menuLoadClipboard() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.loadFromClipboard() }
+    @objc private func menuOpenFile() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.openFilePanel() }
+    @objc private func menuOpenSettings() { guard AppSettings.shared.isSetupComplete else { return }; SettingsWindowController.shared.show() }
+    @objc private func menuOpenAbout() { guard AppSettings.shared.isSetupComplete else { return }; AboutUpdateWindowController.shared.show() }
+    @objc private func menuInstallUpdate() { guard AppSettings.shared.isSetupComplete else { return }; GitHubUpdateManager.shared.downloadAndInstallUpdate() }
+    @objc private func menuOpenOnboarding() { showOnboardingWizard() }
     @objc private func menuForceQuit() {
         isAllowingQuit = true
         NSApp.terminate(nil)
