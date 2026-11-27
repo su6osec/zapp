@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="Resources/Icons/AppIcon.iconset/icon_128x128@2x.png" width="112" height="112" alt="Zapp app logo" />
+  <img src="Resources/Icons/ZappLogo.png" width="112" height="112" alt="Zapp app logo" />
   <h1>Zapp ⚡</h1>
   <p>
     <strong>Fast, private, native macOS screenshot, 60fps screen recording, Apple Vision OCR, and clipboard studio.</strong><br/>
