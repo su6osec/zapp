@@ -77,9 +77,9 @@ func renderBackground(scale: CGFloat) -> Data? {
     NSGraphicsContext.restoreGraphicsState()
 
     // 4. Subtle frosted pedestals + crisp light label pills under both drop targets
-    func drawPedestal(centerX: CGFloat, labelPillWidth: CGFloat) {
+    func drawPedestal(centerX: CGFloat, pillCenterX: CGFloat, labelPillWidth: CGFloat) {
         let width: CGFloat = 158
-        let height: CGFloat = 168
+        let height: CGFloat = 166
         let rect = CGRect(x: centerX - width / 2, y: 140, width: width, height: height)
         let path = CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil)
         ctx.setFillColor(NSColor.white.withAlphaComponent(0.05).cgColor)
@@ -90,16 +90,16 @@ func renderBackground(scale: CGFloat) -> Data? {
         ctx.addPath(path)
         ctx.strokePath()
 
-        // High-contrast capsule pill behind Finder's black label text (y ≈ 276...291)
-        let pillH: CGFloat = 23
-        let pillRect = CGRect(x: centerX - labelPillWidth / 2, y: 272, width: labelPillWidth, height: pillH)
+        // High-contrast capsule pill centered around Finder's black label text (canvas y ≈ 274...286)
+        let pillH: CGFloat = 21
+        let pillRect = CGRect(x: pillCenterX - labelPillWidth / 2, y: 269.0, width: labelPillWidth, height: pillH)
         let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
         ctx.setFillColor(NSColor(srgbRed: 0.94, green: 0.95, blue: 0.98, alpha: 0.92).cgColor)
         ctx.addPath(pillPath)
         ctx.fillPath()
     }
-    drawPedestal(centerX: 180, labelPillWidth: 62)
-    drawPedestal(centerX: 460, labelPillWidth: 102)
+    drawPedestal(centerX: 180, pillCenterX: 179.25, labelPillWidth: 56)
+    drawPedestal(centerX: 460, pillCenterX: 459.0, labelPillWidth: 98)
 
     // 5. Sleek glowing arrow from Zapp -> Applications
     let arrowStart = CGPoint(x: 284, y: 210)
