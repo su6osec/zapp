@@ -1,0 +1,97 @@
+# Zapp ⚡
+
+> **Fast, private, native macOS screenshot, 60fps screen recording, Apple Vision OCR, and CopyClip-style clipboard studio — built with zero bloat, zero subscriptions, and zero third-party dependencies.**
+
+[![Platform](https://img.shields.io/badge/platform-macOS%2014.0%2B-black)](https://github.com/su6osec/zapp)
+[![Architecture](https://img.shields.io/badge/Apple%20Silicon-arm64-blue)](https://github.com/su6osec/zapp)
+[![Updates](https://img.shields.io/badge/auto--update-GitHub%20Releases-indigo)](https://github.com/su6osec/zapp/releases)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+Mac users shouldn't have to pay monthly subscriptions or install five separate heavy Electron apps just to take crisp annotated screenshots, record screen + microphone audio, copy text off an image, or grab something they copied 10 minutes ago. **Zapp** solves that frustration in a single ultra-lightweight native Swift/AppKit app powered purely by Apple frameworks (`AppKit`, `ScreenCaptureKit`, `AVFoundation`, `Vision`, `Accelerate`, `CoreImage`, `CryptoKit`, `AppIntents`).
+
+---
+
+## Why Zapp?
+
+- **100% Free & Open Source (MIT):** No paywalls, no accounts, no license nags.
+- **Private & On-Device:** All screenshots, Vision OCR indexing, and clipboard clips are saved strictly locally (`0700` permissions) on your Mac—zero cloud uploads, zero telemetry.
+- **All-in-One Menu Bar Workflow:** Screenshot editor, 60fps MP4/GIF recorder with Face Cam, scrolling webpage stitcher, pixel/contrast inspector, and searchable clipboard history in one lightweight binary.
+- **Built-In GitHub Auto-Updater:** Checks `su6osec/zapp` releases automatically, alerts you right in the menu bar (`Update available`), and updates in-place **without touching your saved history, shortcuts, or clipboard clips**.
+
+---
+
+## Key Features
+
+### Screenshots & Precision Capture (`ScreenCaptureKit`)
+- **Area Capture (`⌃⇧A`):** Instant display freeze with a floating Quick Action Bar (`Edit`, `⌘C` Copy, `⌘S` Save, `Pin`, `OCR`, `Scroll`, `Rec`), pixel-grid loupe (`L`), `10×` zoom (`Z`), slow-precision drag (`⌘`), 1:1 square lock (`⇧`), and `1px` `WASD`/Arrow nudging.
+- **Window & Fullscreen Capture (`⌃⇧W` / `⌃⇧F`):** Transparent native shadows, shadowless trim, solid color backdrop, or desktop wallpaper framing.
+- **Scrolling Capture (`⌃⇧S`):** Auto-scrolls and stitches long pages, docs, or chats seamlessly using `Accelerate/vDSP` row matching (up to 200,000px tall).
+- **Floating Draggable Preview HUD:** Drag a screenshot thumbnail directly into Slack, Notes, Mail, or Finder—or single-click to annotate.
+
+### Screen Recording & Trimming Studio (`⌃⇧R`)
+- **Record Area, Window, or Fullscreen:** 60fps H.264 MP4 or animated GIF.
+- **System Audio + Microphone Mixing:** Mixes your microphone cleanly alongside desktop audio into a single universally playable MP4 track.
+- **Floating Recording HUD (Excluded from Video):** Live timer, Pause/Resume, Mic Mute/Unmute, Live Screen Drawing Pen, Face Cam toggle, and Stop—automatically excluded from the final recording.
+- **3-2-1 Countdown & Shaped Face Cam Bubble:** Optional `Esc`-cancellable countdown plus 8 webcam shapes (Circle, Squircle, Capsule, 16:9 Studio, Hexagon, Diamond, Arch, Blob) with automatic camera & mic shutdown the moment recording ends.
+- **Built-In Video Trimmer:** Trim start/end, change playback speed (`0.5×`–`2×`), grab any video frame to the editor, or export directly to MP4 / GIF.
+
+### Clipboard Clips (`⌃⇧V`)
+- **Universal Clip Capture:** Saves copied text, URLs, rich text, images (including Finder image files `.jpg`/`.png`/`.heic`), PDFs, and documents under clean filter tabs (`All`, `Text`, `Images`, `Docs`, `Pinned`).
+- **One-Click & Keyboard Auto-Paste:** Press `↑`/`↓` + `↩` (or `⌘1`–`⌘9` quick slots, or `⌥↩` for stripped plain text) to restore and auto-paste straight back into your previous app.
+- **Password Manager Protection:** Automatically detects `org.nspasteboard.ConcealedType` / `TransientType` and password managers (Apple Passwords, 1Password, Bitwarden, etc.)—skipping storage by default (or masking previews as `••••••••`) while keeping normal `⌘C → ⌘V` untouched.
+
+### Native Vector Editor, Apple Vision OCR & Redaction
+- **Vector Annotations:** Straight/curved/elbow arrows, rectangles, ovals, variable-width freehand pen, highlighter, spotlight dimmer, numbered step counters, callout bubbles, keycap badges, magnifier, and hand-drawn rough style.
+- **Smart Editing:** Non-destructive crop, horizontal/vertical Slice Cutout, multi-stop gradient backdrops + macOS window chrome, 90° rotate, whitespace auto-trim, subject background removal (`⌘⇧B`), always-on-top **Pinned Floating Windows**, and pixel color/WCAG/APCA contrast inspection (`Tab` copies HEX).
+- **On-Device OCR & One-Click Auto-Redact:** Extract text & QR codes via Apple Vision (`⌃⇧O`) or automatically detect and pixelate emails, phone numbers, API keys (`sk-`, `AKIA`, `ghp_`), JWTs, and IPs.
+
+---
+
+## Default Keyboard Shortcuts
+
+| Context | Shortcut | Action |
+|---|---|---|
+| Global | `⌃⇧A` | Capture Area |
+| Global | `⌃⇧F` | Capture Fullscreen |
+| Global | `⌃⇧W` | Capture Window |
+| Global | `⌃⇧S` | Scrolling Capture |
+| Global | `⌃⇧O` | Instant OCR & QR |
+| Global | `⌃⇧R` | Quick Screen Record |
+| Global | `⌃⇧V` | Clipboard Clips (`↑↓`, `↩`, `⌥↩`, `⌘1–9`) |
+| Global | `⌃⇧C` | Color Eyedropper |
+| Global | `⌃⇧H` | Capture Library & OCR Search |
+| Global | `⌃⇧L` | Repeat Last Area |
+| Global | `⌘⇧V` | Load Clipboard Image into Editor |
+
+---
+
+## Installation
+
+1. Download **`Zapp.dmg`** or **`Zapp.zip`** from the [Latest GitHub Release](https://github.com/su6osec/zapp/releases/latest).
+2. Drag **Zapp.app** to `/Applications` and launch it.
+3. Complete the quick one-time Setup Guide to grant Screen Recording and Accessibility access (plus optional Camera/Microphone for Face Cam & voice recording).
+
+---
+
+## Building from Source
+
+Requires **macOS 14.0+**, **Apple Silicon (`arm64`)**, and **Xcode**.
+
+```bash
+git clone https://github.com/su6osec/zapp.git
+cd zapp
+
+# Build Release app bundle
+xcodebuild -project Zapp.xcodeproj -scheme Zapp -configuration Release build
+
+# Package Zapp.dmg (and Zapp.zip)
+chmod +x scripts/build_dmg.sh
+./scripts/build_dmg.sh
+```
+
+---
+
+## Privacy & License
+
+- Zapp contains zero analytics, zero tracking SDKs, and makes zero network connections except optional update checks against `api.github.com/repos/su6osec/zapp/releases/latest`.
+- Released under the **MIT License** — see [LICENSE](LICENSE).

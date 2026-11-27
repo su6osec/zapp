@@ -1,0 +1,955 @@
+import Cocoa
+import CoreGraphics
+import CoreImage
+
+enum BackdropRenderer {
+    static let presets: [(name: String, start: String, mid: String, end: String)] = [
+        ("Cosmic Indigo", "#6366F1", "#8B5CF6", "#EC4899"),
+        ("Oceanic Teal", "#0EA5E9", "#06B6D4", "#10B981"),
+        ("Sunset Ember", "#F97316", "#EF4444", "#DB2777"),
+        ("Graphite Pro", "#334155", "#1E293B", "#0F172A"),
+        ("Mint Frost", "#A7F3D0", "#6EE7B7", "#3B82F6")
+    ]
+
+    /// Renders the full document (virtual canvas + base image + annotations + optional Backdrop) into a crisp CGImage.
+    static func compositeDocument(
+        baseImage: CGImage,
+        canvasSize: CGSize,
+        imageOrigin: CGPoint,
+        imageSize: CGSize,
+        annotations: [ZappAnnotation],
+        backdrop: BackdropConfig,
+        cropRect: CGRect? = nil
+    ) -> CGImage? {
+        let targetRect = cropRect ?? CGRect(origin: .zero, size: canvasSize)
+        let contentW = max(1, Int(ceil(targetRect.width)))
+        let contentH = max(1, Int(ceil(targetRect.height)))
+
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let contentCtx = CGContext(
+                data: nil,
+                width: contentW,
+                height: contentH,
+                bitsPerComponent: 8,
+                bytesPerRow: contentW * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return nil }
+
+        // Flip context so Y=0 is top-left matching our editor model
+        contentCtx.translateBy(x: -targetRect.origin.x, y: CGFloat(contentH) + targetRect.origin.y)
+        contentCtx.scaleBy(x: 1, y: -1)
+
+        // Draw base image (inner flip needed because CGContext.draw expects bottom-up Y)
+        contentCtx.saveGState()
+        contentCtx.translateBy(x: imageOrigin.x, y: imageOrigin.y + imageSize.height)
+        contentCtx.scaleBy(x: 1, y: -1)
+        contentCtx.draw(baseImage, in: CGRect(origin: .zero, size: imageSize))
+        contentCtx.restoreGState()
+
+        // Draw annotations sorted by zBucket (imageOverlay -> regular -> spotlight)
+        let sorted = annotations.sorted { $0.zBucket < $1.zBucket }
+        for ann in sorted {
+            drawAnnotation(ann, in: contentCtx, baseImage: baseImage, imageOrigin: imageOrigin, canvasSize: canvasSize)
+        }
+
+        guard let contentCG = contentCtx.makeImage() else { return nil }
+
+        guard backdrop.enabled || backdrop.showWindowChrome else { return contentCG }
+
+        let chromeH: CGFloat = backdrop.showWindowChrome ? 32 : 0
+        let cardContentH = CGFloat(contentH) + chromeH
+        let pad = backdrop.enabled ? backdrop.padding : 0
+        var finalW = contentW + Int(pad * 2)
+        var finalH = Int(ceil(cardContentH)) + Int(pad * 2)
+
+        if backdrop.enabled, let ratio = backdrop.aspectRatio.numericRatio {
+            let curRatio = CGFloat(finalW) / CGFloat(max(1, finalH))
+            if curRatio < ratio {
+                finalW = Int(ceil(CGFloat(finalH) * ratio))
+            } else {
+                finalH = Int(ceil(CGFloat(finalW) / ratio))
+            }
+        }
+
+        guard let outCtx = CGContext(
+            data: nil,
+            width: finalW,
+            height: finalH,
+            bitsPerComponent: 8,
+            bytesPerRow: finalW * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return contentCG }
+
+        if backdrop.enabled {
+            let colors = [
+                backdrop.gradientStart.cgColor,
+                backdrop.gradientMid.cgColor,
+                backdrop.gradientEnd.cgColor
+            ] as CFArray
+            let locations: [CGFloat] = [0.0, 0.5, 1.0]
+            if let gradient = CGGradient(colorsSpace: cs, colors: colors, locations: locations) {
+                let rad = backdrop.gradientAngle * .pi / 180.0
+                let dx = cos(rad) * CGFloat(finalW) * 0.6
+                let dy = sin(rad) * CGFloat(finalH) * 0.6
+                let center = CGPoint(x: CGFloat(finalW) / 2, y: CGFloat(finalH) / 2)
+                outCtx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: center.x - dx, y: center.y - dy),
+                    end: CGPoint(x: center.x + dx, y: center.y + dy),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
+            }
+        }
+
+        let cardX = floor((CGFloat(finalW) - CGFloat(contentW)) / 2)
+        let cardY = floor((CGFloat(finalH) - cardContentH) / 2)
+        let cardRect = CGRect(x: cardX, y: cardY, width: CGFloat(contentW), height: cardContentH)
+        let cornerR = backdrop.enabled ? backdrop.cornerRadius : (backdrop.showWindowChrome ? 10 : 0)
+
+        let cardPath = CGPath(
+            roundedRect: cardRect,
+            cornerWidth: cornerR,
+            cornerHeight: cornerR,
+            transform: nil
+        )
+
+        if backdrop.enabled {
+            outCtx.saveGState()
+            outCtx.setShadow(
+                offset: CGSize(width: 0, height: -backdrop.shadowRadius * 0.35),
+                blur: backdrop.shadowRadius,
+                color: NSColor.black.withAlphaComponent(backdrop.shadowOpacity).cgColor
+            )
+            outCtx.addPath(cardPath)
+            outCtx.setFillColor(NSColor.black.cgColor)
+            outCtx.fillPath()
+            outCtx.restoreGState()
+        }
+
+        outCtx.saveGState()
+        outCtx.addPath(cardPath)
+        outCtx.clip()
+
+        let imgDrawRect = CGRect(x: cardX, y: cardY, width: CGFloat(contentW), height: CGFloat(contentH))
+        outCtx.draw(contentCG, in: imgDrawRect)
+
+        if backdrop.showWindowChrome {
+            // Note: outCtx uses bottom-up origin, so the top bar sits at cardRect.maxY - chromeH
+            let barRect = CGRect(x: cardX, y: cardRect.maxY - chromeH, width: CGFloat(contentW), height: chromeH)
+            let barBG = backdrop.windowChromeDark
+                ? NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0)
+                : NSColor(srgbRed: 0.93, green: 0.94, blue: 0.96, alpha: 1.0)
+            outCtx.setFillColor(barBG.cgColor)
+            outCtx.fill(barRect)
+
+            let dotY = barRect.midY - 6
+            let dotColors: [NSColor] = [
+                NSColor(srgbRed: 1.0, green: 0.37, blue: 0.34, alpha: 1.0),
+                NSColor(srgbRed: 1.0, green: 0.74, blue: 0.18, alpha: 1.0),
+                NSColor(srgbRed: 0.15, green: 0.79, blue: 0.25, alpha: 1.0)
+            ]
+            for (idx, c) in dotColors.enumerated() {
+                outCtx.setFillColor(c.cgColor)
+                outCtx.fillEllipse(in: CGRect(x: barRect.minX + 14 + CGFloat(idx) * 20, y: dotY, width: 12, height: 12))
+            }
+            if !backdrop.windowChromeTitle.isEmpty {
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.75) : NSColor.black.withAlphaComponent(0.7)
+                ]
+                let str = backdrop.windowChromeTitle as NSString
+                let sz = str.size(withAttributes: attrs)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: outCtx, flipped: false)
+                str.draw(at: CGPoint(x: barRect.midX - sz.width / 2, y: barRect.midY - sz.height / 2), withAttributes: attrs)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+        }
+
+        outCtx.restoreGState()
+        return outCtx.makeImage() ?? contentCG
+    }
+
+    /// Shared annotation renderer used both by `CanvasView` (live flipped NSView CGContext) and `BackdropRenderer` export.
+    static func drawAnnotation(
+        _ ann: ZappAnnotation,
+        in ctx: CGContext,
+        baseImage: CGImage?,
+        imageOrigin: CGPoint,
+        canvasSize: CGSize
+    ) {
+        ctx.saveGState()
+        ctx.setAlpha(ann.opacity)
+
+        switch ann.kind {
+        case .imageOverlay:
+            if let data = ann.overlayImageData,
+               let cg = ExportManager.decodeCGImage(fromData: data) {
+                ctx.saveGState()
+                // Flip inside rect because ctx is flipped (Y down)
+                ctx.translateBy(x: ann.rect.minX, y: ann.rect.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.draw(cg, in: CGRect(origin: .zero, size: ann.rect.size))
+                ctx.restoreGState()
+            }
+
+        case .rectangle:
+            let path = ann.isRough
+                ? roughRectPath(ann.rect, seed: ann.roughSeed)
+                : CGPath(roundedRect: ann.rect, cornerWidth: ann.cornerRadius, cornerHeight: ann.cornerRadius, transform: nil)
+            if ann.fillColor.a > 0.01 {
+                ctx.setFillColor(ann.fillColor.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
+            if ann.strokeWidth > 0 {
+                ctx.setStrokeColor(ann.strokeColor.cgColor)
+                ctx.setLineWidth(ann.strokeWidth)
+                ctx.setLineJoin(.round)
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+
+        case .oval:
+            let path = ann.isRough
+                ? roughOvalPath(ann.rect, seed: ann.roughSeed)
+                : CGPath(ellipseIn: ann.rect, transform: nil)
+            if ann.fillColor.a > 0.01 {
+                ctx.setFillColor(ann.fillColor.cgColor)
+                ctx.addPath(path)
+                ctx.fillPath()
+            }
+            if ann.strokeWidth > 0 {
+                ctx.setStrokeColor(ann.strokeColor.cgColor)
+                ctx.setLineWidth(ann.strokeWidth)
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+
+        case .arrow:
+            drawArrow(ann, in: ctx)
+
+        case .pen:
+            drawFreehand(ann, in: ctx)
+
+        case .highlighter:
+            drawHighlighter(ann, in: ctx)
+
+        case .stepCounter:
+            drawStepCounter(ann, in: ctx)
+
+        case .text:
+            drawTextLabel(ann, in: ctx)
+
+        case .callout:
+            drawCalloutBubble(ann, in: ctx)
+
+        case .keycap:
+            drawKeycapBadge(ann, in: ctx)
+
+        case .magnifier:
+            drawMagnifier(ann, in: ctx, baseImage: baseImage, imageOrigin: imageOrigin)
+
+        case .pixelate, .blur:
+            if let baseImage {
+                let imgBounds = CGRect(origin: .zero, size: CGSize(width: baseImage.width, height: baseImage.height))
+                let localRect = ann.rect.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y).intersection(imgBounds)
+                if localRect.width >= 2, localRect.height >= 2,
+                   let redacted = InpaintingEngine.renderRedactionRegion(
+                    from: baseImage,
+                    pixelRect: localRect,
+                    isPixelate: ann.kind == .pixelate,
+                    scale: ann.redactionScale
+                   ) {
+                    let drawRect = localRect.offsetBy(dx: imageOrigin.x, dy: imageOrigin.y)
+                    ctx.saveGState()
+                    ctx.translateBy(x: drawRect.minX, y: drawRect.maxY)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(redacted, in: CGRect(origin: .zero, size: drawRect.size))
+                    ctx.restoreGState()
+                }
+            }
+
+        case .textBlur:
+            if let baseImage {
+                let boxes = ann.textRedactSubRects.isEmpty ? [ann.rect] : ann.textRedactSubRects
+                for box in boxes {
+                    if ann.textRedactMode == .erase {
+                        if let erased = InpaintingEngine.removeObject(
+                            in: baseImage,
+                            pixelRect: box.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y)
+                        ), let patch = erased.cropping(to: box.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y)) {
+                            ctx.saveGState()
+                            ctx.translateBy(x: box.minX, y: box.maxY)
+                            ctx.scaleBy(x: 1, y: -1)
+                            ctx.draw(patch, in: CGRect(origin: .zero, size: box.size))
+                            ctx.restoreGState()
+                        }
+                    } else if let redacted = InpaintingEngine.renderRedactionRegion(
+                        from: baseImage,
+                        pixelRect: box.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y),
+                        isPixelate: false,
+                        scale: max(10, ann.redactionScale)
+                    ) {
+                        ctx.saveGState()
+                        ctx.translateBy(x: box.minX, y: box.maxY)
+                        ctx.scaleBy(x: 1, y: -1)
+                        ctx.draw(redacted, in: CGRect(origin: .zero, size: box.size))
+                        ctx.restoreGState()
+                    }
+                }
+            }
+
+        case .spotlight:
+            let dimAlpha = CGFloat(max(1, min(9, ann.spotlightDimLevel))) * 0.1
+            ctx.setFillColor(NSColor.black.withAlphaComponent(dimAlpha).cgColor)
+            let full = CGMutablePath()
+            full.addRect(CGRect(origin: .zero, size: canvasSize))
+            full.addRoundedRect(in: ann.rect, cornerWidth: ann.cornerRadius, cornerHeight: ann.cornerRadius)
+            ctx.addPath(full)
+            ctx.fillPath(using: .evenOdd)
+
+        case .rulerImprint:
+            drawRulerImprint(ann, in: ctx)
+
+        case .guideImprint:
+            ctx.setStrokeColor(ann.strokeColor.cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.setLineDash(phase: 0, lengths: [6, 4])
+            if ann.isVerticalGuide {
+                ctx.move(to: CGPoint(x: ann.startPoint.x, y: 0))
+                ctx.addLine(to: CGPoint(x: ann.startPoint.x, y: canvasSize.height))
+            } else {
+                ctx.move(to: CGPoint(x: 0, y: ann.startPoint.y))
+                ctx.addLine(to: CGPoint(x: canvasSize.width, y: ann.startPoint.y))
+            }
+            ctx.strokePath()
+        }
+
+        ctx.restoreGState()
+    }
+
+    // MARK: - Sub-renderers
+
+    private static func drawArrow(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let p0 = ann.startPoint
+        let p1 = ann.endPoint
+        let dist = hypot(p1.x - p0.x, p1.y - p0.y)
+        // Auto-slim long arrows while keeping short arrows bold
+        let effectiveWidth = dist > 220 ? max(2.2, ann.strokeWidth * 0.72) : ann.strokeWidth
+
+        ctx.setStrokeColor(ann.strokeColor.cgColor)
+        ctx.setFillColor(ann.strokeColor.cgColor)
+        ctx.setLineWidth(effectiveWidth)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        let tangentAtEnd: CGPoint
+        let tangentAtStart: CGPoint
+
+        if ann.arrowStyle == .curved, let ctrl = ann.controlPoint {
+            ctx.move(to: p0)
+            ctx.addQuadCurve(to: p1, control: ctrl)
+            ctx.strokePath()
+            tangentAtEnd = CGPoint(x: p1.x - ctrl.x, y: p1.y - ctrl.y)
+            tangentAtStart = CGPoint(x: p0.x - ctrl.x, y: p0.y - ctrl.y)
+        } else if ann.arrowStyle == .elbow {
+            let mid = ann.controlPoint ?? CGPoint(x: p1.x, y: p0.y)
+            ctx.move(to: p0)
+            ctx.addLine(to: mid)
+            ctx.addLine(to: p1)
+            ctx.strokePath()
+            tangentAtEnd = CGPoint(x: p1.x - mid.x, y: p1.y - mid.y)
+            tangentAtStart = CGPoint(x: p0.x - mid.x, y: p0.y - mid.y)
+        } else {
+            if ann.isRough {
+                let mid = CGPoint(
+                    x: (p0.x + p1.x) / 2 + roughJitter(seed: ann.roughSeed, index: 1, amp: 2.5),
+                    y: (p0.y + p1.y) / 2 + roughJitter(seed: ann.roughSeed, index: 2, amp: 2.5)
+                )
+                ctx.move(to: p0)
+                ctx.addQuadCurve(to: p1, control: mid)
+            } else {
+                ctx.move(to: p0)
+                ctx.addLine(to: p1)
+            }
+            ctx.strokePath()
+            tangentAtEnd = CGPoint(x: p1.x - p0.x, y: p1.y - p0.y)
+            tangentAtStart = CGPoint(x: p0.x - p1.x, y: p0.y - p1.y)
+        }
+
+        drawArrowHead(at: p1, direction: tangentAtEnd, width: effectiveWidth, in: ctx)
+        if ann.isDoubleHeaded {
+            drawArrowHead(at: p0, direction: tangentAtStart, width: effectiveWidth, in: ctx)
+        }
+    }
+
+    private static func drawArrowHead(at tip: CGPoint, direction: CGPoint, width: CGFloat, in ctx: CGContext) {
+        let len = max(0.001, hypot(direction.x, direction.y))
+        let ux = direction.x / len
+        let uy = direction.y / len
+        let headLen = max(12.0, width * 3.6)
+        let headHalfW = headLen * 0.45
+
+        let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
+        let left = CGPoint(x: base.x - uy * headHalfW, y: base.y + ux * headHalfW)
+        let right = CGPoint(x: base.x + uy * headHalfW, y: base.y - ux * headHalfW)
+
+        ctx.move(to: tip)
+        ctx.addLine(to: left)
+        ctx.addLine(to: right)
+        ctx.closePath()
+        ctx.fillPath()
+    }
+
+    private static func drawFreehand(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let pts = smoothPoints(ann.points, passes: ann.penSmoothness)
+        guard let first = pts.first else { return }
+        ctx.setFillColor(ann.strokeColor.cgColor)
+        ctx.setStrokeColor(ann.strokeColor.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        if pts.count == 1 {
+            let r = ann.strokeWidth * 0.65
+            ctx.fillEllipse(in: CGRect(x: first.x - r, y: first.y - r, width: r * 2, height: r * 2))
+            return
+        }
+
+        if ann.penVariableWidth {
+            for i in 1..<pts.count {
+                let a = pts[i - 1]
+                let b = pts[i]
+                let d = hypot(b.x - a.x, b.y - a.y)
+                let factor = max(0.45, min(1.35, 1.25 - d * 0.018))
+                ctx.setLineWidth(ann.strokeWidth * factor)
+                ctx.move(to: a)
+                ctx.addLine(to: b)
+                ctx.strokePath()
+            }
+        } else {
+            ctx.setLineWidth(ann.strokeWidth)
+            ctx.move(to: first)
+            for i in 1..<pts.count {
+                ctx.addLine(to: pts[i])
+            }
+            ctx.strokePath()
+        }
+    }
+
+    private static func drawHighlighter(_ ann: ZappAnnotation, in ctx: CGContext) {
+        guard let first = ann.points.first else { return }
+        ctx.setStrokeColor(ann.strokeColor.nsColor.withAlphaComponent(0.36).cgColor)
+        ctx.setLineWidth(max(14, ann.strokeWidth * 3.8))
+        ctx.setLineCap(ann.highlighterCap == .round ? .round : .square)
+        ctx.setLineJoin(.round)
+        ctx.move(to: first)
+        for p in ann.points.dropFirst() {
+            ctx.addLine(to: p)
+        }
+        if ann.points.count == 1 {
+            ctx.addLine(to: CGPoint(x: first.x + 1, y: first.y))
+        }
+        ctx.strokePath()
+    }
+
+    private static func drawStepCounter(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let r = ann.rect
+        ctx.setFillColor(ann.strokeColor.cgColor)
+        ctx.fillEllipse(in: r)
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.setLineWidth(2)
+        ctx.strokeEllipse(in: r)
+
+        let str = "\(ann.stepNumber)" as NSString
+        let font = NSFont.systemFont(ofSize: max(12, r.height * 0.54), weight: .bold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let size = str.size(withAttributes: attrs)
+        let pt = CGPoint(x: r.midX - size.width / 2, y: r.midY - size.height / 2)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        str.draw(at: pt, withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private static func drawTextLabel(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let r = ann.rect
+        if ann.fillColor.a > 0.01 {
+            let bgPath = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
+            ctx.setFillColor(ann.fillColor.cgColor)
+            ctx.addPath(bgPath)
+            ctx.fillPath()
+        }
+
+        if ann.hasPointerTail, let target = ann.tailTarget {
+            let baseCenter = CGPoint(x: r.midX, y: r.midY)
+            let dx = target.x - baseCenter.x
+            let dy = target.y - baseCenter.y
+            let len = max(1, hypot(dx, dy))
+            let px = -dy / len * 8
+            let py = dx / len * 8
+            ctx.setFillColor(ann.fillColor.a > 0.05 ? ann.fillColor.cgColor : ann.strokeColor.cgColor)
+            ctx.move(to: target)
+            ctx.addLine(to: CGPoint(x: baseCenter.x + px, y: baseCenter.y + py))
+            ctx.addLine(to: CGPoint(x: baseCenter.x - px, y: baseCenter.y - py))
+            ctx.closePath()
+            ctx.fillPath()
+        }
+
+        let fontName = ann.isRough ? "Bradley Hand" : NSFont.systemFont(ofSize: ann.fontSize, weight: .semibold).fontName
+        let font = NSFont(name: fontName, size: ann.fontSize) ?? NSFont.systemFont(ofSize: ann.fontSize, weight: .semibold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: ann.strokeColor.nsColor
+        ]
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        (ann.text as NSString).draw(in: r.insetBy(dx: 4, dy: 2), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private static func drawMagnifier(_ ann: ZappAnnotation, in ctx: CGContext, baseImage: CGImage?, imageOrigin: CGPoint) {
+        let r = ann.rect
+        if let baseImage {
+            let srcW = r.width / max(1.2, ann.magnification)
+            let srcH = r.height / max(1.2, ann.magnification)
+            let centerInImg = CGPoint(x: r.midX - imageOrigin.x, y: r.midY - imageOrigin.y)
+            let cropRect = CGRect(
+                x: centerInImg.x - srcW / 2,
+                y: centerInImg.y - srcH / 2,
+                width: srcW,
+                height: srcH
+            ).intersection(CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height))
+            if let cropped = baseImage.cropping(to: cropRect) {
+                ctx.saveGState()
+                ctx.addEllipse(in: r)
+                ctx.clip()
+                ctx.translateBy(x: r.minX, y: r.maxY)
+                ctx.scaleBy(x: 1, y: -1)
+                ctx.interpolationQuality = .none
+                ctx.draw(cropped, in: CGRect(origin: .zero, size: r.size))
+                ctx.restoreGState()
+            }
+        }
+        ctx.setStrokeColor(ann.strokeColor.cgColor)
+        ctx.setLineWidth(3.0)
+        ctx.strokeEllipse(in: r)
+    }
+
+    private static func drawRulerImprint(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let p0 = ann.startPoint
+        let p1 = ann.endPoint
+        let dist = Int(round(hypot(p1.x - p0.x, p1.y - p0.y)))
+        ctx.setStrokeColor(ann.strokeColor.cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.move(to: p0)
+        ctx.addLine(to: p1)
+        ctx.strokePath()
+
+        // End ticks
+        let dx = p1.x - p0.x
+        let dy = p1.y - p0.y
+        let len = max(1, hypot(dx, dy))
+        let nx = -dy / len * 5
+        let ny = dx / len * 5
+        ctx.move(to: CGPoint(x: p0.x - nx, y: p0.y - ny))
+        ctx.addLine(to: CGPoint(x: p0.x + nx, y: p0.y + ny))
+        ctx.move(to: CGPoint(x: p1.x - nx, y: p1.y - ny))
+        ctx.addLine(to: CGPoint(x: p1.x + nx, y: p1.y + ny))
+        ctx.strokePath()
+
+        let badge = "\(dist)px" as NSString
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
+            .foregroundColor: NSColor.white
+        ]
+        let sz = badge.size(withAttributes: attrs)
+        let mid = CGPoint(x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2)
+        let pill = CGRect(x: mid.x - sz.width / 2 - 5, y: mid.y - sz.height / 2 - 2, width: sz.width + 10, height: sz.height + 4)
+        ctx.setFillColor(ann.strokeColor.cgColor)
+        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        ctx.fillPath()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        badge.draw(at: CGPoint(x: pill.minX + 5, y: pill.minY + 2), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private static func drawCalloutBubble(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let r = ann.rect.width > 20 ? ann.rect : CGRect(x: ann.rect.minX, y: ann.rect.minY, width: 170, height: 54)
+        let bg = ann.fillColor.a > 0.08 ? ann.fillColor.nsColor : NSColor(srgbRed: 0.12, green: 0.13, blue: 0.17, alpha: 0.94)
+        let border = ann.strokeColor.nsColor
+
+        let tailTip = ann.tailTarget ?? CGPoint(x: r.minX + 26, y: r.maxY + 22)
+        let clampedBaseX = max(r.minX + 18, min(r.maxX - 18, tailTip.x))
+        let baseY = tailTip.y >= r.midY ? r.maxY : r.minY
+
+        ctx.setFillColor(bg.cgColor)
+        ctx.setStrokeColor(border.cgColor)
+        ctx.setLineWidth(max(1.5, min(4.0, ann.strokeWidth * 0.55)))
+
+        let bubblePath = CGPath(roundedRect: r, cornerWidth: 12, cornerHeight: 12, transform: nil)
+        ctx.addPath(bubblePath)
+        ctx.fillPath()
+        ctx.addPath(bubblePath)
+        ctx.strokePath()
+
+        let tail = CGMutablePath()
+        tail.move(to: tailTip)
+        tail.addLine(to: CGPoint(x: clampedBaseX - 9, y: baseY))
+        tail.addLine(to: CGPoint(x: clampedBaseX + 9, y: baseY))
+        tail.closeSubpath()
+        ctx.addPath(tail)
+        ctx.fillPath()
+        ctx.move(to: CGPoint(x: clampedBaseX - 9, y: baseY))
+        ctx.addLine(to: tailTip)
+        ctx.addLine(to: CGPoint(x: clampedBaseX + 9, y: baseY))
+        ctx.strokePath()
+
+        let font = NSFont.systemFont(ofSize: max(13, ann.fontSize * 0.85), weight: .semibold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let txt = ann.text.isEmpty ? "Note" : ann.text
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        (txt as NSString).draw(in: r.insetBy(dx: 12, dy: 8), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private static func drawKeycapBadge(_ ann: ZappAnnotation, in ctx: CGContext) {
+        let label = ann.text.isEmpty ? "⌘⇧C" : ann.text
+        let font = NSFont.monospacedSystemFont(ofSize: max(14, ann.fontSize * 0.9), weight: .bold)
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.white
+        ]
+        let sz = (label as NSString).size(withAttributes: attrs)
+        let w = max(ann.rect.width, sz.width + 24)
+        let h = max(ann.rect.height, sz.height + 14)
+        let r = CGRect(x: ann.rect.minX, y: ann.rect.minY, width: w, height: h)
+
+        let outer = CGPath(roundedRect: r, cornerWidth: 9, cornerHeight: 9, transform: nil)
+        ctx.setFillColor(NSColor(srgbRed: 0.12, green: 0.13, blue: 0.16, alpha: 0.96).cgColor)
+        ctx.addPath(outer)
+        ctx.fillPath()
+
+        let innerRect = r.insetBy(dx: 2, dy: 2)
+        let inner = CGPath(roundedRect: CGRect(x: innerRect.minX, y: innerRect.minY, width: innerRect.width, height: max(8, innerRect.height - 3)), cornerWidth: 7, cornerHeight: 7, transform: nil)
+        ctx.setFillColor(NSColor(srgbRed: 0.22, green: 0.24, blue: 0.29, alpha: 1.0).cgColor)
+        ctx.addPath(inner)
+        ctx.fillPath()
+
+        ctx.setStrokeColor(ann.strokeColor.nsColor.withAlphaComponent(0.75).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.addPath(outer)
+        ctx.strokePath()
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+        (label as NSString).draw(at: CGPoint(x: r.midX - sz.width / 2, y: r.midY - sz.height / 2 - 1), withAttributes: attrs)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    // MARK: - Power Image Operations (Colorblind Sim, Trim, Slice Cutout, Combine)
+
+    static func applyColorVisionSimulation(_ cgImage: CGImage, mode: ColorVisionMode) -> CGImage {
+        guard mode != .normal else { return cgImage }
+        let ciInput = CIImage(cgImage: cgImage)
+        guard let filter = CIFilter(name: "CIColorMatrix") else { return cgImage }
+        filter.setValue(ciInput, forKey: kCIInputImageKey)
+
+        switch mode {
+        case .normal:
+            return cgImage
+        case .deuteranopia:
+            filter.setValue(CIVector(x: 0.625, y: 0.375, z: 0, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0.70, y: 0.30, z: 0, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: 0, y: 0.30, z: 0.70, w: 0), forKey: "inputBVector")
+        case .protanopia:
+            filter.setValue(CIVector(x: 0.567, y: 0.433, z: 0, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0.558, y: 0.442, z: 0, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: 0, y: 0.242, z: 0.758, w: 0), forKey: "inputBVector")
+        case .tritanopia:
+            filter.setValue(CIVector(x: 0.95, y: 0.05, z: 0, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0, y: 0.433, z: 0.567, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: 0, y: 0.475, z: 0.525, w: 0), forKey: "inputBVector")
+        case .grayscale:
+            filter.setValue(CIVector(x: 0.299, y: 0.587, z: 0.114, w: 0), forKey: "inputRVector")
+            filter.setValue(CIVector(x: 0.299, y: 0.587, z: 0.114, w: 0), forKey: "inputGVector")
+            filter.setValue(CIVector(x: 0.299, y: 0.587, z: 0.114, w: 0), forKey: "inputBVector")
+        }
+
+        guard let out = filter.outputImage else { return cgImage }
+        let ciCtx = CIContext()
+        return ciCtx.createCGImage(out, from: ciInput.extent) ?? cgImage
+    }
+
+    static func autoTrimWhitespace(in cgImage: CGImage, tolerance: Int = 10) -> CGImage? {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 12, h > 12 else { return nil }
+        let bpr = w * 4
+        var raw = [UInt8](repeating: 0, count: h * bpr)
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: &raw, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        let bgR = Int(raw[0]), bgG = Int(raw[1]), bgB = Int(raw[2]), bgA = Int(raw[3])
+        func isBg(_ x: Int, _ y: Int) -> Bool {
+            let idx = y * bpr + x * 4
+            return abs(Int(raw[idx]) - bgR) <= tolerance &&
+                   abs(Int(raw[idx + 1]) - bgG) <= tolerance &&
+                   abs(Int(raw[idx + 2]) - bgB) <= tolerance &&
+                   abs(Int(raw[idx + 3]) - bgA) <= tolerance
+        }
+
+        var minX = w, maxX = -1, minY = h, maxY = -1
+        for y in 0..<h {
+            for x in 0..<w where !isBg(x, y) {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+        guard maxX > minX, maxY > minY else { return nil }
+        let crop = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        if Int(crop.width) >= w - 2 && Int(crop.height) >= h - 2 { return nil }
+        return cgImage.cropping(to: crop)
+    }
+
+    /// Slices out a middle horizontal or vertical band and joins the halves with a clean zig-zag tear seam.
+    static func sliceCutout(in cgImage: CGImage, stripRect: CGRect, isHorizontalStrip: Bool) -> CGImage? {
+        let w = cgImage.width
+        let h = cgImage.height
+        let seamH = 12
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+        if isHorizontalStrip {
+            let cutTop = max(8, min(h - 16, Int(round(stripRect.minY))))
+            let cutBot = max(cutTop + 8, min(h - 8, Int(round(stripRect.maxY))))
+            let topH = cutTop
+            let botH = h - cutBot
+            let outH = topH + seamH + botH
+            guard outH > 16,
+                  let ctx = CGContext(data: nil, width: w, height: outH, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+
+            ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: outH))
+
+            if let topCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: w, height: topH)) {
+                ctx.draw(topCrop, in: CGRect(x: 0, y: botH + seamH, width: w, height: topH))
+            }
+            if let botCrop = cgImage.cropping(to: CGRect(x: 0, y: cutBot, width: w, height: botH)) {
+                ctx.draw(botCrop, in: CGRect(x: 0, y: 0, width: w, height: botH))
+            }
+
+            // Draw subtle zig-zag tear lines inside the seam gap (bottom-up CGContext coordinates)
+            let midY = CGFloat(botH) + CGFloat(seamH) / 2
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+            ctx.setLineWidth(1.5)
+            let step: CGFloat = 14
+            var x: CGFloat = 0
+            ctx.move(to: CGPoint(x: 0, y: midY - 3))
+            var up = true
+            while x < CGFloat(w) {
+                x += step
+                ctx.addLine(to: CGPoint(x: min(CGFloat(w), x), y: up ? midY + 3 : midY - 3))
+                up.toggle()
+            }
+            ctx.strokePath()
+            return ctx.makeImage()
+        } else {
+            let cutLeft = max(8, min(w - 16, Int(round(stripRect.minX))))
+            let cutRight = max(cutLeft + 8, min(w - 8, Int(round(stripRect.maxX))))
+            let leftW = cutLeft
+            let rightW = w - cutRight
+            let outW = leftW + seamH + rightW
+            guard outW > 16,
+                  let ctx = CGContext(data: nil, width: outW, height: h, bitsPerComponent: 8, bytesPerRow: outW * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+
+            ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: outW, height: h))
+
+            if let leftCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: leftW, height: h)) {
+                ctx.draw(leftCrop, in: CGRect(x: 0, y: 0, width: leftW, height: h))
+            }
+            if let rightCrop = cgImage.cropping(to: CGRect(x: cutRight, y: 0, width: rightW, height: h)) {
+                ctx.draw(rightCrop, in: CGRect(x: leftW + seamH, y: 0, width: rightW, height: h))
+            }
+
+            let midX = CGFloat(leftW) + CGFloat(seamH) / 2
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+            ctx.setLineWidth(1.5)
+            let step: CGFloat = 14
+            var y: CGFloat = 0
+            ctx.move(to: CGPoint(x: midX - 3, y: 0))
+            var right = true
+            while y < CGFloat(h) {
+                y += step
+                ctx.addLine(to: CGPoint(x: right ? midX + 3 : midX - 3, y: min(CGFloat(h), y)))
+                right.toggle()
+            }
+            ctx.strokePath()
+            return ctx.makeImage()
+        }
+    }
+
+    static func combineImages(
+        _ images: [CGImage],
+        sideBySide: Bool = true,
+        addBeforeAfterLabels: Bool = true,
+        spacing: CGFloat = 24
+    ) -> CGImage? {
+        guard !images.isEmpty else { return nil }
+        if images.count == 1 { return images[0] }
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+
+        let pad: CGFloat = 28
+        let totalW: Int
+        let totalH: Int
+
+        if sideBySide {
+            let maxH = images.map(\.height).max() ?? 100
+            let sumW = images.reduce(0) { $0 + $1.width }
+            totalW = Int(pad * 2 + CGFloat(sumW) + spacing * CGFloat(images.count - 1))
+            totalH = Int(pad * 2 + CGFloat(maxH))
+        } else {
+            let maxW = images.map(\.width).max() ?? 100
+            let sumH = images.reduce(0) { $0 + $1.height }
+            totalW = Int(pad * 2 + CGFloat(maxW))
+            totalH = Int(pad * 2 + CGFloat(sumH) + spacing * CGFloat(images.count - 1))
+        }
+
+        guard let ctx = CGContext(data: nil, width: totalW, height: totalH, bitsPerComponent: 8, bytesPerRow: totalW * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+
+        ctx.setFillColor(NSColor(srgbRed: 0.10, green: 0.11, blue: 0.14, alpha: 1.0).cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: totalW, height: totalH))
+
+        var cursorX = pad
+        var cursorY = CGFloat(totalH) - pad
+
+        for (idx, cg) in images.enumerated() {
+            let w = CGFloat(cg.width)
+            let h = CGFloat(cg.height)
+            let drawRect: CGRect
+            if sideBySide {
+                let y = (CGFloat(totalH) - h) / 2
+                drawRect = CGRect(x: cursorX, y: y, width: w, height: h)
+                cursorX += w + spacing
+            } else {
+                let x = (CGFloat(totalW) - w) / 2
+                cursorY -= h
+                drawRect = CGRect(x: x, y: cursorY, width: w, height: h)
+                cursorY -= spacing
+            }
+
+            let path = CGPath(roundedRect: drawRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+            ctx.saveGState()
+            ctx.addPath(path)
+            ctx.clip()
+            ctx.draw(cg, in: drawRect)
+            ctx.restoreGState()
+
+            if addBeforeAfterLabels && images.count == 2 {
+                let title = (idx == 0 ? "BEFORE" : "AFTER") as NSString
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 12, weight: .bold),
+                    .foregroundColor: NSColor.white
+                ]
+                let sz = title.size(withAttributes: attrs)
+                let pill = CGRect(x: drawRect.minX + 12, y: drawRect.maxY - sz.height - 18, width: sz.width + 16, height: sz.height + 8)
+                ctx.setFillColor((idx == 0 ? NSColor.systemOrange : NSColor.systemGreen).withAlphaComponent(0.92).cgColor)
+                ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 6, cornerHeight: 6, transform: nil))
+                ctx.fillPath()
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+                title.draw(at: CGPoint(x: pill.minX + 8, y: pill.minY + 4), withAttributes: attrs)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+        }
+
+        return ctx.makeImage()
+    }
+
+    // MARK: - Rough Path & Smoothing Helpers
+
+    private static func roughJitter(seed: UInt32, index: Int, amp: CGFloat) -> CGFloat {
+        var x = seed ^ UInt32(index &* 2654435761)
+        x ^= x << 13
+        x ^= x >> 17
+        x ^= x << 5
+        let normalized = CGFloat(x % 1000) / 1000.0 - 0.5
+        return normalized * amp * 2.0
+    }
+
+    private static func roughRectPath(_ r: CGRect, seed: UInt32) -> CGPath {
+        let path = CGMutablePath()
+        let corners = [
+            CGPoint(x: r.minX, y: r.minY),
+            CGPoint(x: r.maxX, y: r.minY),
+            CGPoint(x: r.maxX, y: r.maxY),
+            CGPoint(x: r.minX, y: r.maxY)
+        ]
+        for i in 0..<4 {
+            let a = corners[i]
+            let b = corners[(i + 1) % 4]
+            let j1 = CGPoint(
+                x: a.x + roughJitter(seed: seed, index: i * 4, amp: 2.0),
+                y: a.y + roughJitter(seed: seed, index: i * 4 + 1, amp: 2.0)
+            )
+            let mid = CGPoint(
+                x: (a.x + b.x) / 2 + roughJitter(seed: seed, index: i * 4 + 2, amp: 2.6),
+                y: (a.y + b.y) / 2 + roughJitter(seed: seed, index: i * 4 + 3, amp: 2.6)
+            )
+            if i == 0 { path.move(to: j1) }
+            path.addQuadCurve(to: b, control: mid)
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func roughOvalPath(_ r: CGRect, seed: UInt32) -> CGPath {
+        let path = CGMutablePath()
+        let steps = 20
+        let cx = r.midX
+        let cy = r.midY
+        let rx = r.width / 2
+        let ry = r.height / 2
+        for i in 0...steps {
+            let theta = CGFloat(i) / CGFloat(steps) * .pi * 2.0
+            let j = roughJitter(seed: seed, index: i, amp: 2.0)
+            let pt = CGPoint(x: cx + cos(theta) * (rx + j), y: cy + sin(theta) * (ry - j))
+            if i == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    private static func smoothPoints(_ points: [CGPoint], passes: Int) -> [CGPoint] {
+        guard points.count > 2, passes > 0 else { return points }
+        var current = points
+        for _ in 0..<min(4, passes) {
+            var next: [CGPoint] = [current[0]]
+            for i in 1..<(current.count - 1) {
+                let p0 = current[i - 1]
+                let p1 = current[i]
+                let p2 = current[i + 1]
+                next.append(CGPoint(
+                    x: (p0.x + p1.x * 2 + p2.x) / 4,
+                    y: (p0.y + p1.y * 2 + p2.y) / 4
+                ))
+            }
+            next.append(current[current.count - 1])
+            current = next
+        }
+        return current
+    }
+}

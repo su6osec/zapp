@@ -1,0 +1,489 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		5F60A4C71770DEA8E065794A /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BB992F8F19578F154AB8E70 /* main.swift */; };
+		719D87896062CC1E2EEB2656 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF26973761E33820407D2ADC /* AppDelegate.swift */; };
+		4FED934E00609104C70F6A26 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4394AB9613A0AB4E5F0E02D9 /* AppSettings.swift */; };
+		F7C8ED3CE0F0FB436442F2F2 /* HotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC78D9E7FF3E36E85547CE47 /* HotkeyManager.swift */; };
+		CAAAC24F66B9ECCDFD5FA635 /* ToastHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12B850A899F748F7AB84F79F /* ToastHUD.swift */; };
+		960A86372725A0615C670683 /* URLSchemeRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = ECD2CE235AEC55EAC22DBF57 /* URLSchemeRouter.swift */; };
+		74259163423EBF18DA12A5BB /* CaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64C21F6C25ABFAECF9C698BD /* CaptureEngine.swift */; };
+		4FA8CE2CB28A0D99B519103A /* AreaOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */; };
+		7F7DFEA29FD3D75C58964FE8 /* ScrollingStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */; };
+		D7F0D8DE315CA02916646369 /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */; };
+		2DAD2D8EF30093577EF6C535 /* ColorAndRulerMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6424DB8FEBA42C6EE183FF9E /* ColorAndRulerMath.swift */; };
+		0430F43DD4A3FAABF8790EAF /* VisionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F297915D64DA67896F9D550 /* VisionEngine.swift */; };
+		FFEB5690A29DFF4348591855 /* AnnotationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF6328CD275783CE8A88BE7 /* AnnotationModels.swift */; };
+		5946101222055C7698A46904 /* BackdropRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 766E825DB308B67A51D2D32C /* BackdropRenderer.swift */; };
+		FDB7121FE6D19A9704D4E14F /* InpaintingEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0616DAF4B13BABFF6B71E96B /* InpaintingEngine.swift */; };
+		2D8C9DDB93E1F800D208211B /* CanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2409946579EFE71C5FBD6A96 /* CanvasView.swift */; };
+		2ADEF5587346E796DA770AB4 /* EditorWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2E4CAD863B0B0A8F952C0A /* EditorWindowController.swift */; };
+		C3F21E29FD3C778FB4143A84 /* PinnedWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74122CF96463115F986ABE32 /* PinnedWindowController.swift */; };
+		81C970F1ECC87302F73DBEDF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86304B004C1265DF6EE01FE3 /* SettingsView.swift */; };
+		4419CACB9CB1C1FED48C79DD /* GifExporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9066593B3FE1C31BD92212D6 /* GifExporter.swift */; };
+		BC8DED06CEF0BCA0ACA11423 /* ExportManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F1AC625A9C508333DE628D9 /* ExportManager.swift */; };
+		DBA648BCA19318BBF2FDB3EE /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF704E411E87862F511ABA79 /* OnboardingWindowController.swift */; };
+		672FAC1EA931D5254BB2F425 /* ZappIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A7083D5A1C7F0EC245F735 /* ZappIntents.swift */; };
+		A11111111111111111111101 /* HistoryLibraryWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111101 /* HistoryLibraryWindowController.swift */; };
+		A11111111111111111111102 /* VideoTrimmerWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111102 /* VideoTrimmerWindowController.swift */; };
+		A11111111111111111111103 /* WebcamBubbleController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111103 /* WebcamBubbleController.swift */; };
+		A11111111111111111111104 /* ClipboardHistoryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111104 /* ClipboardHistoryManager.swift */; };
+		A11111111111111111111105 /* AboutUpdateWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111105 /* AboutUpdateWindowController.swift */; };
+		99812033B8BD7CDC0C7E876A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC3340C45202B29152467289 /* Assets.xcassets */; };
+		D9B729E5BD6C3BBF5472C441 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C59D0308EBB178517D6C9ED /* Cocoa.framework */; };
+		AD48293AE949B6B6DFCC7D4B /* ScreenCaptureKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 59F9378E8DADD6CB98646113 /* ScreenCaptureKit.framework */; };
+		5EE8AF2DDBC5A79DD042D53F /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD6CBD24C7158E374A454127 /* AVFoundation.framework */; };
+		049CE24D97483D4021270191 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F98B99473DE65D4EEFE74CA5 /* Vision.framework */; };
+		0871399A1ECF62A85E7D09C4 /* CoreImage.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BBCAD3D612C1B8AA1BBB24DE /* CoreImage.framework */; };
+		AF7DCF5190048CFC283C4723 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 77BCFB5D9199A27FB4ED54D4 /* Metal.framework */; };
+		5ED73C72C0E5650CCF3A7F18 /* Accelerate.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0D8E1E0A537278D27175F920 /* Accelerate.framework */; };
+		F4E21016E0D1BC0E10BBEEB3 /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6DE5E71BB04E9DB3C370E4F5 /* CryptoKit.framework */; };
+		5D31BA99858FEA5DF751208C /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9FE7837FA3A3E5D071B6129E /* Carbon.framework */; };
+		EA0572C3F028D7E5C54F13DA /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4BE52F4054E44D210F7223FD /* ImageIO.framework */; };
+		8E6FC09A8BE0DDE577D80AD5 /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2E8695BFAAB95D93E1E86E00 /* UniformTypeIdentifiers.framework */; };
+		DBE1986FDC88BF69A82DDDAC /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6798DCB3089A0596C95EECCE /* AppIntents.framework */; };
+		0E7BAD6238C89F24A08A9365 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 91C4403DDE5BD607269E9A09 /* UserNotifications.framework */; };
+		908C70681B54DF525606DEAD /* ServiceManagement.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B8B9925E7AEEDD84380773FA /* ServiceManagement.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		6BB992F8F19578F154AB8E70 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "main.swift"; path = "Zapp/App/main.swift"; sourceTree = "<group>"; };
+		EF26973761E33820407D2ADC /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppDelegate.swift"; path = "Zapp/App/AppDelegate.swift"; sourceTree = "<group>"; };
+		4394AB9613A0AB4E5F0E02D9 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AppSettings.swift"; path = "Zapp/App/AppSettings.swift"; sourceTree = "<group>"; };
+		DC78D9E7FF3E36E85547CE47 /* HotkeyManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotkeyManager.swift"; path = "Zapp/App/HotkeyManager.swift"; sourceTree = "<group>"; };
+		12B850A899F748F7AB84F79F /* ToastHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ToastHUD.swift"; path = "Zapp/App/ToastHUD.swift"; sourceTree = "<group>"; };
+		ECD2CE235AEC55EAC22DBF57 /* URLSchemeRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "URLSchemeRouter.swift"; path = "Zapp/App/URLSchemeRouter.swift"; sourceTree = "<group>"; };
+		64C21F6C25ABFAECF9C698BD /* CaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CaptureEngine.swift"; path = "Zapp/Capture/CaptureEngine.swift"; sourceTree = "<group>"; };
+		D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AreaOverlayController.swift"; path = "Zapp/Capture/AreaOverlayController.swift"; sourceTree = "<group>"; };
+		2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScrollingStitcher.swift"; path = "Zapp/Capture/ScrollingStitcher.swift"; sourceTree = "<group>"; };
+		6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScreenRecorder.swift"; path = "Zapp/Capture/ScreenRecorder.swift"; sourceTree = "<group>"; };
+		6424DB8FEBA42C6EE183FF9E /* ColorAndRulerMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ColorAndRulerMath.swift"; path = "Zapp/Vision/ColorAndRulerMath.swift"; sourceTree = "<group>"; };
+		6F297915D64DA67896F9D550 /* VisionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VisionEngine.swift"; path = "Zapp/Vision/VisionEngine.swift"; sourceTree = "<group>"; };
+		DCF6328CD275783CE8A88BE7 /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AnnotationModels.swift"; path = "Zapp/Editor/AnnotationModels.swift"; sourceTree = "<group>"; };
+		766E825DB308B67A51D2D32C /* BackdropRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackdropRenderer.swift"; path = "Zapp/Editor/BackdropRenderer.swift"; sourceTree = "<group>"; };
+		0616DAF4B13BABFF6B71E96B /* InpaintingEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "InpaintingEngine.swift"; path = "Zapp/Editor/InpaintingEngine.swift"; sourceTree = "<group>"; };
+		2409946579EFE71C5FBD6A96 /* CanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CanvasView.swift"; path = "Zapp/Editor/CanvasView.swift"; sourceTree = "<group>"; };
+		AD2E4CAD863B0B0A8F952C0A /* EditorWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "EditorWindowController.swift"; path = "Zapp/Windows/EditorWindowController.swift"; sourceTree = "<group>"; };
+		74122CF96463115F986ABE32 /* PinnedWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PinnedWindowController.swift"; path = "Zapp/Windows/PinnedWindowController.swift"; sourceTree = "<group>"; };
+		86304B004C1265DF6EE01FE3 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SettingsView.swift"; path = "Zapp/Windows/SettingsView.swift"; sourceTree = "<group>"; };
+		9066593B3FE1C31BD92212D6 /* GifExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GifExporter.swift"; path = "Zapp/Export/GifExporter.swift"; sourceTree = "<group>"; };
+		7F1AC625A9C508333DE628D9 /* ExportManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExportManager.swift"; path = "Zapp/Export/ExportManager.swift"; sourceTree = "<group>"; };
+		AF704E411E87862F511ABA79 /* OnboardingWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "OnboardingWindowController.swift"; path = "Zapp/Onboarding/OnboardingWindowController.swift"; sourceTree = "<group>"; };
+		E2A7083D5A1C7F0EC245F735 /* ZappIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ZappIntents.swift"; path = "Zapp/Intents/ZappIntents.swift"; sourceTree = "<group>"; };
+		B11111111111111111111101 /* HistoryLibraryWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HistoryLibraryWindowController.swift"; path = "Zapp/Windows/HistoryLibraryWindowController.swift"; sourceTree = "<group>"; };
+		B11111111111111111111102 /* VideoTrimmerWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VideoTrimmerWindowController.swift"; path = "Zapp/Windows/VideoTrimmerWindowController.swift"; sourceTree = "<group>"; };
+		B11111111111111111111103 /* WebcamBubbleController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WebcamBubbleController.swift"; path = "Zapp/Capture/WebcamBubbleController.swift"; sourceTree = "<group>"; };
+		B11111111111111111111104 /* ClipboardHistoryManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ClipboardHistoryManager.swift"; path = "Zapp/Windows/ClipboardHistoryManager.swift"; sourceTree = "<group>"; };
+		B11111111111111111111105 /* AboutUpdateWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AboutUpdateWindowController.swift"; path = "Zapp/Windows/AboutUpdateWindowController.swift"; sourceTree = "<group>"; };
+		CC3340C45202B29152467289 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "Zapp/Resources/Assets.xcassets"; sourceTree = "<group>"; };
+		0096DDB5D5C93DB7732319BF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Zapp/Resources/Info.plist"; sourceTree = "<group>"; };
+		C7AC165BCEF8CDE71B9FF7C0 /* Zapp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "Zapp.entitlements"; path = "Zapp/Resources/Zapp.entitlements"; sourceTree = "<group>"; };
+		F2BC94FF236470916B9C69A8 /* Zapp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Zapp.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		7C59D0308EBB178517D6C9ED /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Cocoa.framework"; path = "System/Library/Frameworks/Cocoa.framework"; sourceTree = SDKROOT; };
+		59F9378E8DADD6CB98646113 /* ScreenCaptureKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "ScreenCaptureKit.framework"; path = "System/Library/Frameworks/ScreenCaptureKit.framework"; sourceTree = SDKROOT; };
+		AD6CBD24C7158E374A454127 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AVFoundation.framework"; path = "System/Library/Frameworks/AVFoundation.framework"; sourceTree = SDKROOT; };
+		F98B99473DE65D4EEFE74CA5 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Vision.framework"; path = "System/Library/Frameworks/Vision.framework"; sourceTree = SDKROOT; };
+		BBCAD3D612C1B8AA1BBB24DE /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "CoreImage.framework"; path = "System/Library/Frameworks/CoreImage.framework"; sourceTree = SDKROOT; };
+		77BCFB5D9199A27FB4ED54D4 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Metal.framework"; path = "System/Library/Frameworks/Metal.framework"; sourceTree = SDKROOT; };
+		0D8E1E0A537278D27175F920 /* Accelerate.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Accelerate.framework"; path = "System/Library/Frameworks/Accelerate.framework"; sourceTree = SDKROOT; };
+		6DE5E71BB04E9DB3C370E4F5 /* CryptoKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "CryptoKit.framework"; path = "System/Library/Frameworks/CryptoKit.framework"; sourceTree = SDKROOT; };
+		9FE7837FA3A3E5D071B6129E /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Carbon.framework"; path = "System/Library/Frameworks/Carbon.framework"; sourceTree = SDKROOT; };
+		4BE52F4054E44D210F7223FD /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "ImageIO.framework"; path = "System/Library/Frameworks/ImageIO.framework"; sourceTree = SDKROOT; };
+		2E8695BFAAB95D93E1E86E00 /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "UniformTypeIdentifiers.framework"; path = "System/Library/Frameworks/UniformTypeIdentifiers.framework"; sourceTree = SDKROOT; };
+		6798DCB3089A0596C95EECCE /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "AppIntents.framework"; path = "System/Library/Frameworks/AppIntents.framework"; sourceTree = SDKROOT; };
+		91C4403DDE5BD607269E9A09 /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "UserNotifications.framework"; path = "System/Library/Frameworks/UserNotifications.framework"; sourceTree = SDKROOT; };
+		B8B9925E7AEEDD84380773FA /* ServiceManagement.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "ServiceManagement.framework"; path = "System/Library/Frameworks/ServiceManagement.framework"; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A6E8E7DF88D31078DBF4E18B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D9B729E5BD6C3BBF5472C441 /* Cocoa.framework in Frameworks */,
+				AD48293AE949B6B6DFCC7D4B /* ScreenCaptureKit.framework in Frameworks */,
+				5EE8AF2DDBC5A79DD042D53F /* AVFoundation.framework in Frameworks */,
+				049CE24D97483D4021270191 /* Vision.framework in Frameworks */,
+				0871399A1ECF62A85E7D09C4 /* CoreImage.framework in Frameworks */,
+				AF7DCF5190048CFC283C4723 /* Metal.framework in Frameworks */,
+				5ED73C72C0E5650CCF3A7F18 /* Accelerate.framework in Frameworks */,
+				F4E21016E0D1BC0E10BBEEB3 /* CryptoKit.framework in Frameworks */,
+				5D31BA99858FEA5DF751208C /* Carbon.framework in Frameworks */,
+				EA0572C3F028D7E5C54F13DA /* ImageIO.framework in Frameworks */,
+				8E6FC09A8BE0DDE577D80AD5 /* UniformTypeIdentifiers.framework in Frameworks */,
+				DBE1986FDC88BF69A82DDDAC /* AppIntents.framework in Frameworks */,
+				0E7BAD6238C89F24A08A9365 /* UserNotifications.framework in Frameworks */,
+				908C70681B54DF525606DEAD /* ServiceManagement.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		8D3FC6DB5D0827F168A73277 = {
+			isa = PBXGroup;
+			children = (
+				99145342B8B6411E1537DBA1 /* Zapp */,
+				8FC3D1C4F959C81BEBDC9F2A /* Frameworks */,
+				1BADDC1D73C1A20F347483E1 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		99145342B8B6411E1537DBA1 /* Zapp */ = {
+			isa = PBXGroup;
+			children = (
+				FE910D29D648D8F2EA669AEF /* App */,
+				326A04214703AF4B6F35D7B0 /* Capture */,
+				C6CE8FB81A6D8EA95BC2E667 /* Vision */,
+				63833BB5DA50A5BA2530F896 /* Editor */,
+				6E73A4A1E71A3C4E1F7ACF1A /* Windows */,
+				A744E092909C93550916B238 /* Export */,
+				F467D01D692B3A88E4002CFB /* Onboarding */,
+				31738B20830B32ACB5ACB677 /* Intents */,
+				DC01BA9E07F323C9FCA89BF3 /* Resources */,
+			);
+			name = Zapp;
+			sourceTree = "<group>";
+		};
+		FE910D29D648D8F2EA669AEF /* App */ = {
+			isa = PBXGroup;
+			children = (
+				6BB992F8F19578F154AB8E70 /* main.swift */,
+				EF26973761E33820407D2ADC /* AppDelegate.swift */,
+				4394AB9613A0AB4E5F0E02D9 /* AppSettings.swift */,
+				DC78D9E7FF3E36E85547CE47 /* HotkeyManager.swift */,
+				12B850A899F748F7AB84F79F /* ToastHUD.swift */,
+				ECD2CE235AEC55EAC22DBF57 /* URLSchemeRouter.swift */,
+			);
+			name = App;
+			sourceTree = "<group>";
+		};
+		326A04214703AF4B6F35D7B0 /* Capture */ = {
+			isa = PBXGroup;
+			children = (
+				64C21F6C25ABFAECF9C698BD /* CaptureEngine.swift */,
+				D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */,
+				2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */,
+				6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */,
+				B11111111111111111111103 /* WebcamBubbleController.swift */,
+			);
+			name = Capture;
+			sourceTree = "<group>";
+		};
+		C6CE8FB81A6D8EA95BC2E667 /* Vision */ = {
+			isa = PBXGroup;
+			children = (
+				6424DB8FEBA42C6EE183FF9E /* ColorAndRulerMath.swift */,
+				6F297915D64DA67896F9D550 /* VisionEngine.swift */,
+			);
+			name = Vision;
+			sourceTree = "<group>";
+		};
+		63833BB5DA50A5BA2530F896 /* Editor */ = {
+			isa = PBXGroup;
+			children = (
+				DCF6328CD275783CE8A88BE7 /* AnnotationModels.swift */,
+				766E825DB308B67A51D2D32C /* BackdropRenderer.swift */,
+				0616DAF4B13BABFF6B71E96B /* InpaintingEngine.swift */,
+				2409946579EFE71C5FBD6A96 /* CanvasView.swift */,
+			);
+			name = Editor;
+			sourceTree = "<group>";
+		};
+		6E73A4A1E71A3C4E1F7ACF1A /* Windows */ = {
+			isa = PBXGroup;
+			children = (
+				AD2E4CAD863B0B0A8F952C0A /* EditorWindowController.swift */,
+				74122CF96463115F986ABE32 /* PinnedWindowController.swift */,
+				86304B004C1265DF6EE01FE3 /* SettingsView.swift */,
+				B11111111111111111111101 /* HistoryLibraryWindowController.swift */,
+				B11111111111111111111102 /* VideoTrimmerWindowController.swift */,
+				B11111111111111111111104 /* ClipboardHistoryManager.swift */,
+				B11111111111111111111105 /* AboutUpdateWindowController.swift */,
+			);
+			name = Windows;
+			sourceTree = "<group>";
+		};
+		A744E092909C93550916B238 /* Export */ = {
+			isa = PBXGroup;
+			children = (
+				9066593B3FE1C31BD92212D6 /* GifExporter.swift */,
+				7F1AC625A9C508333DE628D9 /* ExportManager.swift */,
+			);
+			name = Export;
+			sourceTree = "<group>";
+		};
+		F467D01D692B3A88E4002CFB /* Onboarding */ = {
+			isa = PBXGroup;
+			children = (
+				AF704E411E87862F511ABA79 /* OnboardingWindowController.swift */,
+			);
+			name = Onboarding;
+			sourceTree = "<group>";
+		};
+		31738B20830B32ACB5ACB677 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				E2A7083D5A1C7F0EC245F735 /* ZappIntents.swift */,
+			);
+			name = Intents;
+			sourceTree = "<group>";
+		};
+		DC01BA9E07F323C9FCA89BF3 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				CC3340C45202B29152467289 /* Assets.xcassets */,
+				0096DDB5D5C93DB7732319BF /* Info.plist */,
+				C7AC165BCEF8CDE71B9FF7C0 /* Zapp.entitlements */,
+			);
+			name = Resources;
+			sourceTree = "<group>";
+		};
+		8FC3D1C4F959C81BEBDC9F2A /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				7C59D0308EBB178517D6C9ED /* Cocoa.framework */,
+				59F9378E8DADD6CB98646113 /* ScreenCaptureKit.framework */,
+				AD6CBD24C7158E374A454127 /* AVFoundation.framework */,
+				F98B99473DE65D4EEFE74CA5 /* Vision.framework */,
+				BBCAD3D612C1B8AA1BBB24DE /* CoreImage.framework */,
+				77BCFB5D9199A27FB4ED54D4 /* Metal.framework */,
+				0D8E1E0A537278D27175F920 /* Accelerate.framework */,
+				6DE5E71BB04E9DB3C370E4F5 /* CryptoKit.framework */,
+				9FE7837FA3A3E5D071B6129E /* Carbon.framework */,
+				4BE52F4054E44D210F7223FD /* ImageIO.framework */,
+				2E8695BFAAB95D93E1E86E00 /* UniformTypeIdentifiers.framework */,
+				6798DCB3089A0596C95EECCE /* AppIntents.framework */,
+				91C4403DDE5BD607269E9A09 /* UserNotifications.framework */,
+				B8B9925E7AEEDD84380773FA /* ServiceManagement.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		1BADDC1D73C1A20F347483E1 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F2BC94FF236470916B9C69A8 /* Zapp.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		6D24308A319BE9DC72199214 /* Zapp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F707ED8CFBC457F7F618ECA6 /* Build configuration list for PBXNativeTarget "Zapp" */;
+			buildPhases = (
+				65FA6119905E087A5E53253D /* Sources */,
+				A6E8E7DF88D31078DBF4E18B /* Frameworks */,
+				7997A58CB6F97DD5FFDE7900 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Zapp;
+			productName = Zapp;
+			productReference = F2BC94FF236470916B9C69A8 /* Zapp.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		46F86FAA6BBF9AC94A7E4595 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					6D24308A319BE9DC72199214 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = CB7CBE0C3B42E7D081FECC31 /* Build configuration list for PBXProject "Zapp" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 8D3FC6DB5D0827F168A73277;
+			productRefGroup = 1BADDC1D73C1A20F347483E1 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				6D24308A319BE9DC72199214 /* Zapp */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7997A58CB6F97DD5FFDE7900 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				99812033B8BD7CDC0C7E876A /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		65FA6119905E087A5E53253D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5F60A4C71770DEA8E065794A /* main.swift in Sources */,
+				719D87896062CC1E2EEB2656 /* AppDelegate.swift in Sources */,
+				4FED934E00609104C70F6A26 /* AppSettings.swift in Sources */,
+				F7C8ED3CE0F0FB436442F2F2 /* HotkeyManager.swift in Sources */,
+				CAAAC24F66B9ECCDFD5FA635 /* ToastHUD.swift in Sources */,
+				960A86372725A0615C670683 /* URLSchemeRouter.swift in Sources */,
+				74259163423EBF18DA12A5BB /* CaptureEngine.swift in Sources */,
+				4FA8CE2CB28A0D99B519103A /* AreaOverlayController.swift in Sources */,
+				7F7DFEA29FD3D75C58964FE8 /* ScrollingStitcher.swift in Sources */,
+				D7F0D8DE315CA02916646369 /* ScreenRecorder.swift in Sources */,
+				2DAD2D8EF30093577EF6C535 /* ColorAndRulerMath.swift in Sources */,
+				0430F43DD4A3FAABF8790EAF /* VisionEngine.swift in Sources */,
+				FFEB5690A29DFF4348591855 /* AnnotationModels.swift in Sources */,
+				5946101222055C7698A46904 /* BackdropRenderer.swift in Sources */,
+				FDB7121FE6D19A9704D4E14F /* InpaintingEngine.swift in Sources */,
+				2D8C9DDB93E1F800D208211B /* CanvasView.swift in Sources */,
+				2ADEF5587346E796DA770AB4 /* EditorWindowController.swift in Sources */,
+				C3F21E29FD3C778FB4143A84 /* PinnedWindowController.swift in Sources */,
+				81C970F1ECC87302F73DBEDF /* SettingsView.swift in Sources */,
+				4419CACB9CB1C1FED48C79DD /* GifExporter.swift in Sources */,
+				BC8DED06CEF0BCA0ACA11423 /* ExportManager.swift in Sources */,
+				DBA648BCA19318BBF2FDB3EE /* OnboardingWindowController.swift in Sources */,
+				672FAC1EA931D5254BB2F425 /* ZappIntents.swift in Sources */,
+				A11111111111111111111101 /* HistoryLibraryWindowController.swift in Sources */,
+				A11111111111111111111102 /* VideoTrimmerWindowController.swift in Sources */,
+				A11111111111111111111103 /* WebcamBubbleController.swift in Sources */,
+				A11111111111111111111104 /* ClipboardHistoryManager.swift in Sources */,
+				A11111111111111111111105 /* AboutUpdateWindowController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		EC86DC4F4B4C60C3EC031655 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		7BF40F069D95C38DE60AA602 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = YES;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEPLOYMENT_POSTPROCESSING = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = NO;
+				SDKROOT = macosx;
+				STRIP_INSTALLED_PRODUCT = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		339F2120A275E8028CC42767 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Zapp/Resources/Zapp.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Zapp/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.opensource.zapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Debug;
+		};
+		17234DA728CB8FFFA593E13A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Zapp/Resources/Zapp.entitlements;
+				CODE_SIGN_IDENTITY = "-";
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Zapp/Resources/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.opensource.zapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		CB7CBE0C3B42E7D081FECC31 /* Build configuration list for PBXProject "Zapp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC86DC4F4B4C60C3EC031655 /* Debug */,
+				7BF40F069D95C38DE60AA602 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F707ED8CFBC457F7F618ECA6 /* Build configuration list for PBXNativeTarget "Zapp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				339F2120A275E8028CC42767 /* Debug */,
+				17234DA728CB8FFFA593E13A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 46F86FAA6BBF9AC94A7E4595 /* Project object */;
+}

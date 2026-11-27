@@ -1,0 +1,29 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgGrad" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E222B" />
+      <stop offset="100%" stop-color="#0D0F14" />
+    </linearGradient>
+    <linearGradient id="boltGrad" x1="360" y1="220" x2="660" y2="800" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE066" />
+      <stop offset="50%" stop-color="#FF9F1C" />
+      <stop offset="100%" stop-color="#FF5400" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="28" flood-color="#FF7B00" flood-opacity="0.38" />
+    </filter>
+  </defs>
+
+  
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bgGrad)" />
+  <rect x="68" y="68" width="888" height="888" rx="196" stroke="white" stroke-opacity="0.14" stroke-width="8" />
+
+  
+  <path d="M250 370V290C250 267.909 267.909 250 290 250H370" stroke="white" stroke-opacity="0.85" stroke-width="36" stroke-linecap="round" />
+  <path d="M774 370V290C774 267.909 756.091 250 734 250H654" stroke="white" stroke-opacity="0.85" stroke-width="36" stroke-linecap="round" />
+  <path d="M250 654V734C250 756.091 267.909 774 290 774H370" stroke="white" stroke-opacity="0.85" stroke-width="36" stroke-linecap="round" />
+  <path d="M774 654V734C774 756.091 756.091 774 734 774H654" stroke="white" stroke-opacity="0.85" stroke-width="36" stroke-linecap="round" />
+
+  
+  <path d="M558 235L352 544H504L466 789L672 480H520L558 235Z" fill="url(#boltGrad)" filter="url(#glow)" />
+</svg>
