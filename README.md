@@ -1,11 +1,25 @@
-# Zapp ⚡
+<div align="center">
+  <img src="Resources/Icons/AppIcon.iconset/icon_128x128@2x.png" width="112" height="112" alt="Zapp app logo" />
+  <h1>Zapp ⚡</h1>
+  <p>
+    <strong>Fast, private, native macOS screenshot, 60fps screen recording, Apple Vision OCR, and clipboard studio.</strong><br/>
+    Built purely on Apple frameworks — zero bloat, zero subscriptions, and zero third-party dependencies.
+  </p>
+  <p>
+    <a href="https://github.com/su6osec/zapp"><img src="https://img.shields.io/badge/platform-macOS%2014.0%2B-black" alt="Platform macOS 14.0+"/></a>
+    <a href="https://github.com/su6osec/zapp"><img src="https://img.shields.io/badge/Apple%20Silicon-arm64-blue" alt="Apple Silicon arm64"/></a>
+    <a href="https://github.com/su6osec/zapp/releases/latest"><img src="https://img.shields.io/badge/auto--update-GitHub%20Releases-indigo" alt="GitHub Releases"/></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"/></a>
+  </p>
+  <p>
+    <a href="https://github.com/su6osec/zapp/releases/latest">Download Zapp.dmg</a> •
+    <a href="#key-features">Features</a> •
+    <a href="#default-keyboard-shortcuts">Shortcuts</a> •
+    <a href="#building-from-source">Build from Source</a>
+  </p>
+</div>
 
-> **Fast, private, native macOS screenshot, 60fps screen recording, Apple Vision OCR, and CopyClip-style clipboard studio — built with zero bloat, zero subscriptions, and zero third-party dependencies.**
-
-[![Platform](https://img.shields.io/badge/platform-macOS%2014.0%2B-black)](https://github.com/su6osec/zapp)
-[![Architecture](https://img.shields.io/badge/Apple%20Silicon-arm64-blue)](https://github.com/su6osec/zapp)
-[![Updates](https://img.shields.io/badge/auto--update-GitHub%20Releases-indigo)](https://github.com/su6osec/zapp/releases)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+---
 
 Mac users shouldn't have to pay monthly subscriptions or install five separate heavy Electron apps just to take crisp annotated screenshots, record screen + microphone audio, copy text off an image, or grab something they copied 10 minutes ago. **Zapp** solves that frustration in a single ultra-lightweight native Swift/AppKit app powered purely by Apple frameworks (`AppKit`, `ScreenCaptureKit`, `AVFoundation`, `Vision`, `Accelerate`, `CoreImage`, `CryptoKit`, `AppIntents`).
 
