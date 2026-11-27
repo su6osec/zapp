@@ -65,49 +65,59 @@ func renderBackground(scale: CGFloat) -> Data? {
 
     let subAttrs: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 13, weight: .regular),
-        .foregroundColor: NSColor.white.withAlphaComponent(0.68)
+        .foregroundColor: NSColor.white.withAlphaComponent(0.72)
     ]
     let sub = "Drag Zapp into your Applications folder" as NSString
     let subSz = sub.size(withAttributes: subAttrs)
 
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-    title.draw(at: CGPoint(x: (logicalW - titleSz.width) / 2, y: 34), withAttributes: titleAttrs)
-    sub.draw(at: CGPoint(x: (logicalW - subSz.width) / 2, y: 64), withAttributes: subAttrs)
+    title.draw(at: CGPoint(x: (logicalW - titleSz.width) / 2, y: 28), withAttributes: titleAttrs)
+    sub.draw(at: CGPoint(x: (logicalW - subSz.width) / 2, y: 58), withAttributes: subAttrs)
     NSGraphicsContext.restoreGraphicsState()
 
-    // 4. Subtle frosted pedestals + crisp light label pills under both drop targets
-    func drawPedestal(centerX: CGFloat, pillCenterX: CGFloat, labelPillWidth: CGFloat) {
-        let width: CGFloat = 158
-        let height: CGFloat = 166
-        let rect = CGRect(x: centerX - width / 2, y: 140, width: width, height: height)
-        let path = CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil)
-        ctx.setFillColor(NSColor.white.withAlphaComponent(0.05).cgColor)
-        ctx.addPath(path)
-        ctx.fillPath()
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.12).cgColor)
-        ctx.setLineWidth(1.0)
-        ctx.addPath(path)
-        ctx.strokePath()
+    // 4. Unified frosted drop tray (high contrast for Finder's black labels without per-icon borders or pills)
+    let trayRect = CGRect(x: 72, y: 128, width: 496, height: 196)
+    let trayPath = CGPath(roundedRect: trayRect, cornerWidth: 22, cornerHeight: 22, transform: nil)
 
-        // High-contrast capsule pill centered around Finder's black label text (canvas y ≈ 274...286)
-        let pillH: CGFloat = 21
-        let pillRect = CGRect(x: pillCenterX - labelPillWidth / 2, y: 269.0, width: labelPillWidth, height: pillH)
-        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
-        ctx.setFillColor(NSColor(srgbRed: 0.94, green: 0.95, blue: 0.98, alpha: 0.92).cgColor)
-        ctx.addPath(pillPath)
-        ctx.fillPath()
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: 12), blur: 28, color: NSColor.black.withAlphaComponent(0.45).cgColor)
+    ctx.setFillColor(NSColor(srgbRed: 0.90, green: 0.92, blue: 0.96, alpha: 1.0).cgColor)
+    ctx.addPath(trayPath)
+    ctx.fillPath()
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.addPath(trayPath)
+    ctx.clip()
+    let trayColors = [
+        NSColor(srgbRed: 0.93, green: 0.95, blue: 0.98, alpha: 1.0).cgColor,
+        NSColor(srgbRed: 0.87, green: 0.90, blue: 0.95, alpha: 1.0).cgColor
+    ] as CFArray
+    if let trayGrad = CGGradient(colorsSpace: cs, colors: trayColors, locations: [0.0, 1.0]) {
+        ctx.drawLinearGradient(
+            trayGrad,
+            start: CGPoint(x: trayRect.midX, y: trayRect.minY),
+            end: CGPoint(x: trayRect.midX, y: trayRect.maxY),
+            options: []
+        )
     }
-    drawPedestal(centerX: 180, pillCenterX: 179.25, labelPillWidth: 56)
-    drawPedestal(centerX: 460, pillCenterX: 459.0, labelPillWidth: 98)
+    drawGlow(center: CGPoint(x: 180, y: 210), radius: 130, color: NSColor(srgbRed: 0.98, green: 0.56, blue: 0.18, alpha: 0.12))
+    drawGlow(center: CGPoint(x: 460, y: 210), radius: 130, color: NSColor(srgbRed: 0.24, green: 0.52, blue: 0.96, alpha: 0.12))
+    ctx.restoreGState()
 
-    // 5. Sleek glowing arrow from Zapp -> Applications
-    let arrowStart = CGPoint(x: 284, y: 210)
-    let arrowEnd = CGPoint(x: 356, y: 210)
+    ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.65).cgColor)
+    ctx.setLineWidth(1.0)
+    ctx.addPath(trayPath)
+    ctx.strokePath()
+
+    // 5. Sleek directional arrow from Zapp -> Applications
+    let arrowStart = CGPoint(x: 280, y: 210)
+    let arrowEnd = CGPoint(x: 360, y: 210)
     ctx.saveGState()
     ctx.setLineCap(.round)
     ctx.setLineJoin(.round)
-    ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
+    ctx.setStrokeColor(NSColor(srgbRed: 0.25, green: 0.29, blue: 0.38, alpha: 0.65).cgColor)
     ctx.setLineWidth(3.0)
     ctx.move(to: arrowStart)
     ctx.addLine(to: arrowEnd)
