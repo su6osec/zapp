@@ -121,9 +121,100 @@ private final class PermissionsMonitor: ObservableObject {
     @Published var accessibilityNeedsSettings: Bool = false
     @Published var cameraNeedsSettings: Bool = [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
     @Published var microphoneNeedsSettings: Bool = [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
+    @Published var resetStatusMessage: String? = nil
 
     var allGranted: Bool {
         hasScreenRecording && hasAccessibility && hasCamera && hasMicrophone
+    }
+
+    private static let resetStampKey = "lastTCCResetBinaryStamp"
+
+    private static func currentBinaryStamp() -> String {
+        let ver = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+        if let execURL = Bundle.main.executableURL,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: execURL.path) {
+            let mod = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+            return "\(ver)-\(Int(mod))-\(size)"
+        }
+        return ver
+    }
+
+    /// Clears stale macOS TCC entries for *ungranted* services once per installed binary build
+    /// using Apple's documented `/usr/bin/tccutil`, preventing stuck ON toggles from older builds.
+    func resetStalePermissionsForNewBinaryIfNeeded() {
+        let stamp = Self.currentBinaryStamp()
+        let prev = UserDefaults.standard.string(forKey: Self.resetStampKey)
+        guard prev != stamp else { return }
+        UserDefaults.standard.set(stamp, forKey: Self.resetStampKey)
+
+        refresh()
+        guard !hasScreenRecording || !hasAccessibility else { return }
+        resetUngrantedPermissionsViaTCCUtil(announceResult: false)
+    }
+
+    func resetStalePermissionsManually() {
+        refresh()
+        resetUngrantedPermissionsViaTCCUtil(announceResult: true)
+    }
+
+    private func resetUngrantedPermissionsViaTCCUtil(announceResult: Bool) {
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else { return }
+        let resetAll = !hasScreenRecording && !hasAccessibility && !hasCamera && !hasMicrophone
+        let services: [String]
+        if resetAll {
+            services = ["All"]
+        } else {
+            var list: [String] = []
+            if !hasScreenRecording { list.append("ScreenCapture") }
+            if !hasAccessibility {
+                list.append("Accessibility")
+                list.append("PostEvent")
+            }
+            if !hasCamera && cameraNeedsSettings { list.append("Camera") }
+            if !hasMicrophone && microphoneNeedsSettings { list.append("Microphone") }
+            services = list
+        }
+        guard !services.isEmpty else { return }
+
+        if !hasScreenRecording {
+            screenRecordingPrompted = false
+            screenRecordingNeedsSettings = false
+        }
+        if !hasAccessibility {
+            accessibilityPrompted = false
+            accessibilityNeedsSettings = false
+        }
+
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var anySuccess = false
+            for svc in services {
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+                proc.arguments = ["reset", svc, bundleID]
+                proc.standardOutput = Pipe()
+                proc.standardError = Pipe()
+                do {
+                    try proc.run()
+                    proc.waitUntilExit()
+                    if proc.terminationStatus == 0 {
+                        anySuccess = true
+                    }
+                } catch {
+                    // Continue attempting remaining services cleanly
+                }
+            }
+            let succeeded = anySuccess
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.refresh()
+                if announceResult {
+                    self.resetStatusMessage = succeeded
+                        ? "Cleared stale toggles. Click Grant to allow Zapp cleanly."
+                        : "Could not clear all system toggles automatically — remove old Zapp entries with (–) in Settings."
+                }
+            }
+        }
     }
 
     private var timer: Timer?
@@ -448,6 +539,13 @@ private struct OnboardingWizardView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
+                    Button("Reset Toggles") {
+                        permissions.resetStalePermissionsManually()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Runs `tccutil reset` on ungranted permissions to clear stale toggles from an older build")
+
                     Button("System Settings…") {
                         let pane = !permissions.hasScreenRecording ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
                         permissions.openPrivacySettings(pane: pane)
@@ -490,6 +588,7 @@ private struct OnboardingWizardView: View {
                 .ignoresSafeArea()
         )
         .onAppear {
+            permissions.resetStalePermissionsForNewBinaryIfNeeded()
             permissions.startPolling()
             if UserDefaults.standard.bool(forKey: "resumeOnboardingAfterPermissions") {
                 UserDefaults.standard.set(false, forKey: "resumeOnboardingAfterPermissions")
@@ -576,6 +675,13 @@ private struct OnboardingWizardView: View {
                 )
             } else {
                 grantedStatusRow("Microphone enabled")
+            }
+
+            if let msg = permissions.resetStatusMessage {
+                Text(msg)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 0)
