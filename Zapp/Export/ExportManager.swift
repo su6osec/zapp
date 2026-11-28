@@ -228,8 +228,17 @@ enum ExportManager {
     }
 
     private static func isLikelyTextOrUI(_ cgImage: CGImage) -> Bool {
-        // Sample pixels for flat runs / low unique bucket ratio -> UI/text screenshot prefers lossless PNG
+        // Sample pixels for transparency or flat runs -> preserve alpha & crisp text with lossless PNG
         guard let buf = BitmapBuffer(cgImage: cgImage) else { return true }
+        let corners = [
+            buf.pixel(x: 0, y: 0),
+            buf.pixel(x: max(0, buf.width - 1), y: 0),
+            buf.pixel(x: 0, y: max(0, buf.height - 1)),
+            buf.pixel(x: max(0, buf.width - 1), y: max(0, buf.height - 1))
+        ]
+        if corners.contains(where: { $0.a < 255 }) {
+            return true
+        }
         let stepX = max(1, buf.width / 48)
         let stepY = max(1, buf.height / 48)
         var exactMatches = 0
@@ -240,6 +249,9 @@ enum ExportManager {
             while x < buf.width {
                 let a = buf.pixel(x: x - stepX, y: y)
                 let b = buf.pixel(x: x, y: y)
+                if b.a < 255 {
+                    return true
+                }
                 if a.r == b.r && a.g == b.g && a.b == b.b {
                     exactMatches += 1
                 }

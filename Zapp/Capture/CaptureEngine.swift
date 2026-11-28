@@ -420,6 +420,7 @@ final class CaptureEngine {
             config.width = max(2, Int(window.frame.width * scale))
             config.height = max(2, Int(window.frame.height * scale))
             config.showsCursor = false
+            config.backgroundColor = .clear
             config.ignoreShadowsSingleWindow = (mode != .transparentShadow)
             config.scalesToFit = true
 

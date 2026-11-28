@@ -1777,8 +1777,7 @@ final class CanvasView: NSView {
             }
         }
 
-        // Checkerboard / card container under image
-        let docViewRect = CGRect(x: origin.x, y: origin.y, width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale)
+        // Card container shadow when backdrop/chrome is active; keep transparent margins clean when disabled
         if backdrop.enabled {
             let fullCardRect = CGRect(x: origin.x, y: origin.y - chromeH, width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale + chromeH)
             let corner = backdrop.cornerRadius * zoomScale
@@ -1793,9 +1792,6 @@ final class CanvasView: NSView {
             ctx.setFillColor(NSColor(calibratedWhite: 0.22, alpha: 1.0).cgColor)
             ctx.fillPath()
             ctx.restoreGState()
-        } else {
-            ctx.setFillColor(NSColor(calibratedWhite: 0.22, alpha: 1.0).cgColor)
-            ctx.fill(docViewRect)
         }
 
         if backdrop.showWindowChrome {
