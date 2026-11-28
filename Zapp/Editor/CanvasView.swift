@@ -48,9 +48,16 @@ final class CanvasView: NSView {
         didSet {
             finishInlineTextEditing()
             rulerPreview = nil
+            if currentTool == .pixelate { redactUseBlur = false }
+            else if currentTool == .blur { redactUseBlur = true }
+            if currentTool == nil {
+                selectedAnnotationID = nil
+                rasterSelection = nil
+                contrastReport = nil
+            }
+            window?.invalidateCursorRects(for: self)
             needsDisplay = true
-            let selAnn = selectedAnnotationID.flatMap { id in annotations.first(where: { $0.id == id }) }
-            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selAnn, rasterSelection: rasterSelection)
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: rasterSelection)
         }
     }
     var strokeColor: NSColor = NSColor(srgbRed: 1.0, green: 0.22, blue: 0.24, alpha: 1.0)
@@ -62,9 +69,21 @@ final class CanvasView: NSView {
     var textRedactMode: TextRedactMode = .blur
     var stepCounterNext: Int = 1
     var spotlightDimLevel: Int = 6
+    var redactionScale: CGFloat = 14.0
+    var redactUseBlur: Bool = false
+    var magnifierZoom: CGFloat = 2.2
     var penVariableWidth: Bool = true
     var penSmoothness: Int = 2
     var highlighterCap: HighlighterCapStyle = .round
+
+    var selectedAnnotation: ZappAnnotation? {
+        selectedAnnotationID.flatMap { id in annotations.first(where: { $0.id == id }) }
+    }
+    var canUndoDocument: Bool { undoManager?.canUndo ?? false }
+    var canRedoDocument: Bool { undoManager?.canRedo ?? false }
+    var undoActionTitle: String { undoManager?.undoActionName ?? "" }
+    var redoActionTitle: String { undoManager?.redoActionName ?? "" }
+    var hasAnnotations: Bool { !annotations.isEmpty }
 
     // Viewport & Zoom
     private(set) var zoomScale: CGFloat = 1.0
@@ -170,7 +189,41 @@ final class CanvasView: NSView {
         trackingArea = area
     }
 
+    override func resetCursorRects() {
+        discardCursorRects()
+        let cursor: NSCursor
+        switch currentTool {
+        case nil:
+            cursor = .arrow
+        case .text, .callout, .keycap:
+            cursor = .iBeam
+        default:
+            cursor = .crosshair
+        }
+        addCursorRect(bounds, cursor: cursor)
+    }
+
     // MARK: - Snapshot & Undo
+
+    func performUndo() {
+        finishInlineTextEditing()
+        undoManager?.undo()
+    }
+
+    func performRedo() {
+        finishInlineTextEditing()
+        undoManager?.redo()
+    }
+
+    func applyBackdrop(_ newBackdrop: BackdropConfig, undoActionName: String? = nil) {
+        if let actionName = undoActionName, newBackdrop != backdrop {
+            let prev = captureUndoState()
+            backdrop = newBackdrop
+            registerUndo(actionName: actionName, previousState: prev)
+        } else {
+            backdrop = newBackdrop
+        }
+    }
 
     func makeSnapshot(id: UUID = UUID(), sourceAppName: String, sourceFileURL: URL?) -> ZappDocumentSnapshot? {
         let rep = NSBitmapImageRep(cgImage: baseImage)
@@ -747,6 +800,53 @@ final class CanvasView: NSView {
         delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: annotations[idx], rasterSelection: rasterSelection)
     }
 
+    func resetStepCounter() {
+        stepCounterNext = 1
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: rasterSelection)
+        ToastHUD.shared.show(message: "Step Counter Reset", symbol: "1.circle.fill")
+    }
+
+    func clearAllAnnotations() {
+        guard !annotations.isEmpty else { return }
+        let prev = captureUndoState()
+        annotations.removeAll()
+        selectedAnnotationID = nil
+        stepCounterNext = 1
+        registerUndo(actionName: "Clear Annotations", previousState: prev)
+        needsDisplay = true
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: rasterSelection)
+        ToastHUD.shared.show(message: "Annotations Cleared", symbol: "trash")
+    }
+
+    func applyRedactToSelection(useBlur: Bool) {
+        guard let sel = rasterSelection, sel.width >= 4, sel.height >= 4 else { return }
+        let prev = captureUndoState()
+        let ann = ZappAnnotation(
+            kind: useBlur ? .blur : .pixelate,
+            rect: sel,
+            redactionScale: max(6, redactionScale)
+        )
+        annotations.append(ann)
+        selectedAnnotationID = ann.id
+        rasterSelection = nil
+        contrastReport = nil
+        registerUndo(actionName: useBlur ? "Blur Selection" : "Pixelate Selection", previousState: prev)
+        needsDisplay = true
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: ann, rasterSelection: nil)
+    }
+
+    func eraseRasterSelectionObject() {
+        guard rasterSelection != nil else { return }
+        deleteSelectionOrObject()
+    }
+
+    func clearRasterSelection() {
+        rasterSelection = nil
+        contrastReport = nil
+        needsDisplay = true
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: nil)
+    }
+
     private func expandCanvasToInclude(_ rect: CGRect) {
         let minLimit: CGFloat = -6000
         let maxLimit: CGFloat = 6000
@@ -936,8 +1036,9 @@ final class CanvasView: NSView {
             }
         }
 
-        // Check selected annotation handles first
-        if let selID = selectedAnnotationID,
+        // Check selected annotation handles first (only while a tool is active)
+        if currentTool != nil,
+           let selID = selectedAnnotationID,
            let idx = annotations.firstIndex(where: { $0.id == selID }) {
             let ann = annotations[idx]
             if ann.kind == .arrow {
@@ -984,19 +1085,26 @@ final class CanvasView: NSView {
         }
 
         // Hit-test existing annotations (in reverse draw order)
-        if currentTool == nil || currentTool == .select || event.clickCount == 2 {
+        if currentTool == .select || event.clickCount == 2 {
             if let hitIdx = hitTestAnnotation(at: docPt) {
                 var hit = annotations.remove(at: hitIdx)
                 // Selecting brings object to frontmost z-layer within its zBucket
                 annotations.append(hit)
-                selectedAnnotationID = hit.id
-                rasterSelection = nil
-                contrastReport = nil
 
                 if event.clickCount == 2 && (hit.kind == .text || hit.kind == .callout || hit.kind == .keycap) {
+                    selectedAnnotationID = hit.id
+                    rasterSelection = nil
+                    contrastReport = nil
                     beginInlineTextEditing(annotation: hit)
                     return
                 }
+
+                // When no tool is active, plain clicks/drags must not modify or move anything on the screenshot
+                guard currentTool != nil else { return }
+
+                selectedAnnotationID = hit.id
+                rasterSelection = nil
+                contrastReport = nil
 
                 // Opt+Drag duplicates
                 if event.modifierFlags.contains(.option) {
@@ -1320,11 +1428,11 @@ final class CanvasView: NSView {
         case .spotlight:
             return ZappAnnotation(kind: .spotlight, rect: CGRect(origin: pt, size: .zero), cornerRadius: 14, spotlightDimLevel: spotlightDimLevel)
         case .magnifier:
-            return ZappAnnotation(kind: .magnifier, rect: CGRect(origin: pt, size: .zero), strokeColor: strokeCol, magnification: 2.2)
+            return ZappAnnotation(kind: .magnifier, rect: CGRect(origin: pt, size: .zero), strokeColor: strokeCol, magnification: magnifierZoom)
         case .pixelate:
-            return ZappAnnotation(kind: .pixelate, rect: CGRect(origin: pt, size: .zero), redactionScale: 14)
+            return ZappAnnotation(kind: .pixelate, rect: CGRect(origin: pt, size: .zero), redactionScale: max(6, redactionScale))
         case .blur:
-            return ZappAnnotation(kind: .blur, rect: CGRect(origin: pt, size: .zero), redactionScale: 12)
+            return ZappAnnotation(kind: .blur, rect: CGRect(origin: pt, size: .zero), redactionScale: max(6, redactionScale))
         case .textBlur:
             return ZappAnnotation(kind: .textBlur, rect: CGRect(origin: pt, size: .zero), textRedactMode: textRedactMode)
         default:
@@ -1588,13 +1696,15 @@ final class CanvasView: NSView {
             case kVK_ANSI_Q: zoomToSelectionTopLeft(); return
             case kVK_ANSI_W: zoomToSelectionBottomRight(); return
             case kVK_ANSI_V: currentTool = .select; return
-            case kVK_ANSI_B: currentTool = .blur; return
+            case kVK_ANSI_B: currentTool = redactUseBlur ? .blur : .pixelate; return
             case kVK_ANSI_A: currentTool = .arrow; return
             case kVK_ANSI_R: currentTool = .rectangle; return
             case kVK_ANSI_O: currentTool = .oval; return
             case kVK_ANSI_P: currentTool = .pen; return
             case kVK_ANSI_H: currentTool = .highlighter; return
             case kVK_ANSI_T: currentTool = .text; return
+            case kVK_ANSI_N: currentTool = .stepCounter; return
+            case kVK_ANSI_M: currentTool = .magnifier; return
             case kVK_ANSI_1...kVK_ANSI_9:
                 let numMap = [kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5, kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9]
                 if let level = numMap[code] {
@@ -1652,6 +1762,7 @@ final class CanvasView: NSView {
         tv.backgroundColor = NSColor.black.withAlphaComponent(0.55)
         tv.drawsBackground = true
         tv.isRichText = false
+        tv.allowsUndo = false
         tv.isVerticallyResizable = true
         tv.isHorizontallyResizable = true
         tv.textContainer?.widthTracksTextView = false

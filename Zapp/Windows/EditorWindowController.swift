@@ -9,14 +9,39 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     private var sourceFileURL: URL?
     private let canvasView: CanvasView
 
-    private var toolButtons: [EditorTool: NSButton] = [:]
+    // Primary tool strip (Redact merges Pixelate & Blur into one unified tool; Text handles labels & callout tails)
     private let toolbarTools: [EditorTool] = [
-        .select, .sliceCutout, .arrow, .rectangle, .oval, .pen, .highlighter,
-        .spotlight, .stepCounter, .text, .callout, .magnifier, .pixelate, .blur
+        .select, .arrow, .rectangle, .oval, .pen, .highlighter,
+        .text, .stepCounter, .pixelate, .spotlight, .sliceCutout, .magnifier
     ]
+    private var toolButtons: [EditorTool: ToolbarIconButton] = [:]
+
+    // Undo / Redo group (stays hidden until changes exist on the document)
+    private let undoRedoGroup = NSStackView()
+    private let undoButton = ToolbarIconButton(symbolName: "arrow.uturn.backward", tooltip: "Undo (⌘Z)")
+    private let redoButton = ToolbarIconButton(symbolName: "arrow.uturn.forward", tooltip: "Redo (⌘⇧Z)")
+    private var undoObservers: [NSObjectProtocol] = []
+
+    // Action CTAs
+    private let frameButton = ToolbarPillButton(title: "Frame", symbolName: "photo.artframe", isAccent: false)
+
+    // Contextual sub-toolbar
     private let colorWell = NSColorWell()
+    private var swatchButtons: [(hex: String, btn: ColorSwatchButton)] = []
+    private let presetColors: [(name: String, hex: String)] = [
+        ("Red", "#FF3B30"),
+        ("Orange", "#FF9500"),
+        ("Yellow", "#FFCC00"),
+        ("Green", "#34C759"),
+        ("Blue", "#0A84FF"),
+        ("White", "#FFFFFF")
+    ]
     private let strokeSlider = NSSlider(value: 8.0, minValue: 2.0, maxValue: 28.0, target: nil, action: nil)
-    private let addPaddingButton = NSButton()
+    private let strokeValueLabel = NSTextField(labelWithString: "8px")
+    private let contextAreaStack = NSStackView()
+    private let dimensionsLabel = NSTextField(labelWithString: "")
+
+    // Status & Zoom bar
     private let statusColorSwatch = NSView()
     private let statusColorLabel = NSTextField(labelWithString: "Hover to inspect pixel • Tab copies HEX")
     private let statusZoomLabel = NSTextField(labelWithString: "100%")
@@ -38,8 +63,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         let scale = screen?.backingScaleFactor ?? 2.0
         let imgPtW = CGFloat(cgImage.width) / scale
         let imgPtH = CGFloat(cgImage.height) / scale
-        let winW = max(1160, min(vf.width * 0.94, imgPtW + 160))
-        let winH = max(620, min(vf.height * 0.88, imgPtH + 150))
+        let winW = max(1120, min(vf.width * 0.94, imgPtW + 160))
+        let winH = max(640, min(vf.height * 0.88, imgPtH + 170))
         let rect = NSRect(
             x: vf.midX - winW / 2,
             y: vf.midY - winH / 2,
@@ -57,24 +82,37 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 920, height: 480)
-        window.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0)
+        window.minSize = NSSize(width: 920, height: 500)
+        window.backgroundColor = NSColor(calibratedWhite: 0.11, alpha: 1.0)
 
         super.init(window: window)
         window.delegate = self
         canvasView.delegate = self
 
         setupLayout(in: window)
+        observeUndoNotifications(for: window)
+        syncUndoRedoVisibility()
+        syncFrameButtonState()
+        syncColorSwatches()
+        rebuildContextBar()
         window.makeFirstResponder(canvasView)
+
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.window?.makeFirstResponder(self.canvasView)
             self.canvasView.zoomFitWindow()
+            self.syncUndoRedoVisibility()
             self.saveHistorySnapshot()
         }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        for obs in undoObservers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
 
     func appendOverlayImage(_ cgImage: CGImage) {
         canvasView.appendOverlayImage(cgImage)
@@ -86,125 +124,211 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         let root = NSView()
         root.wantsLayer = true
 
-        // Top Toolbar (window can ONLY be dragged from this bar)
+        // 1. Primary Top Toolbar (window can ONLY be dragged from this bar)
         let toolbar = EditorToolbarView()
         toolbar.material = .titlebar
         toolbar.state = .active
         toolbar.wantsLayer = true
-        toolbar.layer?.zPosition = 10
+        toolbar.layer?.zPosition = 20
         toolbar.translatesAutoresizingMaskIntoConstraints = false
 
         let topRow = NSStackView()
         topRow.orientation = .horizontal
-        topRow.spacing = 4
+        topRow.spacing = 6
         topRow.alignment = .centerY
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
-        // Draggable Zapp logo in toolbar
+        // Draggable Zapp logo
         let logoDragView = DraggableLogoView(canvasView: canvasView, sourceAppName: sourceAppName)
         logoDragView.translatesAutoresizingMaskIntoConstraints = false
-        logoDragView.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        logoDragView.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        logoDragView.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        logoDragView.heightAnchor.constraint(equalToConstant: 26).isActive = true
         topRow.addArrangedSubview(logoDragView)
+
+        // Undo / Redo group (starts hidden; reveals once document has changes)
+        undoButton.target = self
+        undoButton.action = #selector(undoAction)
+        redoButton.target = self
+        redoButton.action = #selector(redoAction)
+        undoRedoGroup.orientation = .horizontal
+        undoRedoGroup.spacing = 3
+        undoRedoGroup.alignment = .centerY
+        undoRedoGroup.addArrangedSubview(makeToolbarDivider())
+        undoRedoGroup.addArrangedSubview(undoButton)
+        undoRedoGroup.addArrangedSubview(redoButton)
+        undoRedoGroup.isHidden = true
+        topRow.addArrangedSubview(undoRedoGroup)
+
         topRow.addArrangedSubview(makeToolbarDivider())
 
-        // Tool buttons
+        // Core Tool Strip inside a sleek pill container
+        let toolStripBg = NSView()
+        toolStripBg.wantsLayer = true
+        toolStripBg.layer?.cornerRadius = 9
+        toolStripBg.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        toolStripBg.layer?.borderWidth = 1
+        toolStripBg.layer?.borderColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        toolStripBg.translatesAutoresizingMaskIntoConstraints = false
+
+        let toolStack = NSStackView()
+        toolStack.orientation = .horizontal
+        toolStack.spacing = 2
+        toolStack.alignment = .centerY
+        toolStack.translatesAutoresizingMaskIntoConstraints = false
+
         for (idx, tool) in toolbarTools.enumerated() {
-            let btn = NSButton()
-            btn.image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label)
-            btn.toolTip = tool.tooltip
-            btn.bezelStyle = .accessoryBarAction
-            btn.setButtonType(.toggle)
-            btn.state = (tool == canvasView.currentTool) ? .on : .off
+            let btn = ToolbarIconButton(symbolName: tool.symbolName, tooltip: tool.tooltip)
             btn.tag = idx
             btn.target = self
             btn.action = #selector(toolButtonClicked(_:))
-            btn.translatesAutoresizingMaskIntoConstraints = false
-            btn.widthAnchor.constraint(equalToConstant: 25).isActive = true
-            btn.heightAnchor.constraint(equalToConstant: 25).isActive = true
             toolButtons[tool] = btn
-            topRow.addArrangedSubview(btn)
+            toolStack.addArrangedSubview(btn)
         }
-        topRow.addArrangedSubview(makeToolbarDivider())
-
-        // Color & Stroke controls
-        colorWell.color = canvasView.strokeColor
-        colorWell.toolTip = "Annotation Color — Pick stroke, text, and highlight color"
-        colorWell.target = self
-        colorWell.action = #selector(colorChanged)
-        colorWell.translatesAutoresizingMaskIntoConstraints = false
-        colorWell.widthAnchor.constraint(equalToConstant: 24).isActive = true
-        colorWell.heightAnchor.constraint(equalToConstant: 22).isActive = true
-        topRow.addArrangedSubview(colorWell)
-
-        strokeSlider.target = self
-        strokeSlider.action = #selector(strokeChanged)
-        strokeSlider.toolTip = "Stroke Width — Adjust thickness for arrows, shapes, and pen strokes (2–28 px)"
-        strokeSlider.translatesAutoresizingMaskIntoConstraints = false
-        strokeSlider.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        topRow.addArrangedSubview(strokeSlider)
-
-        let styleBtn = NSButton()
-        styleBtn.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Tool Style Options")
-        styleBtn.toolTip = "Style Options — Adjust font size, fill opacity, arrow curve/elbow, text redaction & spotlight dim"
-        styleBtn.bezelStyle = .accessoryBarAction
-        styleBtn.target = self
-        styleBtn.action = #selector(showStylePopover(_:))
-        styleBtn.translatesAutoresizingMaskIntoConstraints = false
-        styleBtn.widthAnchor.constraint(equalToConstant: 25).isActive = true
-        styleBtn.heightAnchor.constraint(equalToConstant: 25).isActive = true
-        topRow.addArrangedSubview(styleBtn)
-
-        addPaddingButton.title = "+Pad"
-        addPaddingButton.toolTip = "Add Padding"
-        addPaddingButton.bezelStyle = .rounded
-        addPaddingButton.controlSize = .small
-        addPaddingButton.target = self
-        addPaddingButton.action = #selector(addPaddingClicked)
-        addPaddingButton.isHidden = true
-        topRow.addArrangedSubview(addPaddingButton)
+        toolStripBg.addSubview(toolStack)
+        NSLayoutConstraint.activate([
+            toolStack.leadingAnchor.constraint(equalTo: toolStripBg.leadingAnchor, constant: 4),
+            toolStack.trailingAnchor.constraint(equalTo: toolStripBg.trailingAnchor, constant: -4),
+            toolStack.topAnchor.constraint(equalTo: toolStripBg.topAnchor, constant: 3),
+            toolStack.bottomAnchor.constraint(equalTo: toolStripBg.bottomAnchor, constant: -3)
+        ])
+        topRow.addArrangedSubview(toolStripBg)
 
         let spacer = ToolbarDragSpacer()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         topRow.addArrangedSubview(spacer)
 
-        // Action Buttons (Vision, Backdrop, Transforms, Export)
-        let actionSpecs: [(symbol: String, tip: String, sel: Selector)] = [
-            ("text.viewfinder", "OCR & QR Code — Extract readable text or scan QR codes", #selector(showOCRPopover(_:))),
-            ("eye.slash.fill", "Auto-Redact Secrets — Automatically detect and pixelate emails, API keys, tokens & IPs", #selector(autoRedactSecrets)),
-            ("person.crop.rectangle", "Subject Lift (⌘⇧B) — Remove background and isolate foreground subject", #selector(liftSubject)),
-            ("photo.artframe", "Backdrop & Rounded Borders — Customize corner radius, gradient frame, macOS window chrome & shadow", #selector(showBackdropPopover(_:))),
-            ("rotate.right", "Rotate 90° CW — Rotate the image 90 degrees clockwise", #selector(rotateCW)),
-            ("arrow.up.left.and.arrow.down.right", "Resize Image — Change output width and height", #selector(showResizePopover(_:))),
-            ("pin.fill", "Pin Floating Window — Keep this image floating always-on-top", #selector(pinWindow)),
-            ("doc.on.clipboard", "Copy (⌘C) — Copy finished image to clipboard", #selector(copyFullImageAction)),
-            ("square.and.arrow.down", "Save (⌘S) — Save finished image to your Save Folder", #selector(saveAction))
-        ]
-        for spec in actionSpecs {
-            let btn = NSButton()
-            btn.image = NSImage(systemSymbolName: spec.symbol, accessibilityDescription: spec.tip)
-            btn.toolTip = spec.tip
-            btn.bezelStyle = .accessoryBarAction
-            btn.target = self
-            btn.action = spec.sel
-            btn.translatesAutoresizingMaskIntoConstraints = false
-            btn.widthAnchor.constraint(equalToConstant: 25).isActive = true
-            btn.heightAnchor.constraint(equalToConstant: 25).isActive = true
-            topRow.addArrangedSubview(btn)
-        }
+        // Utility Actions (OCR, Auto-Redact, Frame, Pin)
+        let ocrBtn = ToolbarIconButton(symbolName: "text.viewfinder", tooltip: "OCR & QR Code — Extract text or scan QR codes")
+        ocrBtn.target = self
+        ocrBtn.action = #selector(showOCRPopover(_:))
+        topRow.addArrangedSubview(ocrBtn)
+
+        let autoRedactBtn = ToolbarIconButton(symbolName: "eye.slash.fill", tooltip: "Auto-Redact Secrets — Automatically pixelate emails, API keys, tokens & IPs")
+        autoRedactBtn.target = self
+        autoRedactBtn.action = #selector(autoRedactSecrets)
+        topRow.addArrangedSubview(autoRedactBtn)
+
+        frameButton.toolTip = "Frame, Rounded Corners, Shadow & macOS Window Chrome"
+        frameButton.target = self
+        frameButton.action = #selector(showBackdropPopover(_:))
+        topRow.addArrangedSubview(frameButton)
+
+        let pinBtn = ToolbarIconButton(symbolName: "pin.fill", tooltip: "Pin Floating Window (⌘P) — Keep this screenshot always-on-top")
+        pinBtn.target = self
+        pinBtn.action = #selector(pinWindow)
+        topRow.addArrangedSubview(pinBtn)
+
+        topRow.addArrangedSubview(makeToolbarDivider())
+
+        // Primary CTAs (Copy & Save)
+        let copyBtn = ToolbarPillButton(title: "Copy", symbolName: "doc.on.clipboard", isAccent: false)
+        copyBtn.toolTip = "Copy (⌘C) — Copy finished image to clipboard"
+        copyBtn.target = self
+        copyBtn.action = #selector(copyFullImageAction)
+        topRow.addArrangedSubview(copyBtn)
+
+        let saveBtn = ToolbarPillButton(title: "Save", symbolName: "square.and.arrow.down", isAccent: true)
+        saveBtn.toolTip = "Save (⌘S) — Save finished image to your Save Folder"
+        saveBtn.target = self
+        saveBtn.action = #selector(saveAction)
+        topRow.addArrangedSubview(saveBtn)
 
         toolbar.addSubview(topRow)
 
-        // Canvas
+        let toolbarHairline = makeHorizontalHairline()
+        toolbar.addSubview(toolbarHairline)
+
+        // 2. Pro Contextual Sub-Toolbar (Quick colors, stroke, active tool options & selection actions)
+        let subBar = NSView()
+        subBar.wantsLayer = true
+        subBar.layer?.backgroundColor = NSColor(calibratedWhite: 0.145, alpha: 1.0).cgColor
+        subBar.layer?.zPosition = 15
+        subBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let subRow = NSStackView()
+        subRow.orientation = .horizontal
+        subRow.spacing = 6
+        subRow.alignment = .centerY
+        subRow.translatesAutoresizingMaskIntoConstraints = false
+
+        // Quick color swatches + custom picker
+        for (idx, item) in presetColors.enumerated() {
+            let swatch = ColorSwatchButton(color: CodableColor(hex: item.hex).nsColor, tooltip: "\(item.name) Color")
+            swatch.tag = idx
+            swatch.target = self
+            swatch.action = #selector(swatchClicked(_:))
+            swatchButtons.append((item.hex, swatch))
+            subRow.addArrangedSubview(swatch)
+        }
+
+        colorWell.color = canvasView.strokeColor
+        colorWell.colorWellStyle = .minimal
+        colorWell.toolTip = "Custom Color"
+        colorWell.target = self
+        colorWell.action = #selector(colorChanged)
+        colorWell.translatesAutoresizingMaskIntoConstraints = false
+        colorWell.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        colorWell.heightAnchor.constraint(equalToConstant: 20).isActive = true
+        subRow.addArrangedSubview(colorWell)
+
+        subRow.addArrangedSubview(makeToolbarDivider(height: 16))
+
+        // Stroke width compact control
+        strokeSlider.target = self
+        strokeSlider.action = #selector(strokeChanged)
+        strokeSlider.controlSize = .mini
+        strokeSlider.toolTip = "Stroke Thickness (2–28 px)"
+        strokeSlider.translatesAutoresizingMaskIntoConstraints = false
+        strokeSlider.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        subRow.addArrangedSubview(strokeSlider)
+
+        strokeValueLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        strokeValueLabel.textColor = .secondaryLabelColor
+        strokeValueLabel.translatesAutoresizingMaskIntoConstraints = false
+        strokeValueLabel.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        subRow.addArrangedSubview(strokeValueLabel)
+
+        subRow.addArrangedSubview(makeToolbarDivider(height: 16))
+
+        // Dynamic context controls
+        contextAreaStack.orientation = .horizontal
+        contextAreaStack.spacing = 6
+        contextAreaStack.alignment = .centerY
+        contextAreaStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        subRow.addArrangedSubview(contextAreaStack)
+
+        let subSpacer = NSView()
+        subSpacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        subRow.addArrangedSubview(subSpacer)
+
+        dimensionsLabel.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .medium)
+        dimensionsLabel.textColor = .secondaryLabelColor
+        dimensionsLabel.alignment = .right
+        dimensionsLabel.translatesAutoresizingMaskIntoConstraints = false
+        subRow.addArrangedSubview(dimensionsLabel)
+
+        let styleBtn = ToolbarIconButton(symbolName: "slider.horizontal.3", tooltip: "More Style Settings…", size: 22, symbolSize: 11.5)
+        styleBtn.target = self
+        styleBtn.action = #selector(showStylePopover(_:))
+        subRow.addArrangedSubview(styleBtn)
+
+        subBar.addSubview(subRow)
+        let subHairline = makeHorizontalHairline()
+        subBar.addSubview(subHairline)
+
+        // 3. Canvas
         canvasView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Bottom Status / Inspector Bar
+        // 4. Bottom Status & Zoom Bar
         let statusBar = NSVisualEffectView()
         statusBar.material = .hudWindow
         statusBar.state = .active
         statusBar.wantsLayer = true
         statusBar.layer?.zPosition = 10
         statusBar.translatesAutoresizingMaskIntoConstraints = false
+
+        let statusHairline = makeHorizontalHairline()
+        statusBar.addSubview(statusHairline)
 
         statusColorSwatch.wantsLayer = true
         statusColorSwatch.layer?.cornerRadius = 4
@@ -217,22 +341,34 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         statusColorLabel.lineBreakMode = .byTruncatingTail
         statusColorLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        let zoomOutBtn = makeStatusBarChip(title: "−", tip: "Zoom Out (⌘-)", target: self, action: #selector(zoomOutClicked))
+        let zoomFitBtn = makeStatusBarChip(title: "Fit", tip: "Fit to Window (⌘1)", target: self, action: #selector(zoomFitClicked))
+        let zoom100Btn = makeStatusBarChip(title: "1:1", tip: "Actual Size 100% (⌘0)", target: self, action: #selector(zoom100Clicked))
+        let zoomInBtn = makeStatusBarChip(title: "+", tip: "Zoom In (⌘+)", target: self, action: #selector(zoomInClicked))
+
         statusZoomLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         statusZoomLabel.textColor = .secondaryLabelColor
-        statusZoomLabel.alignment = .right
+        statusZoomLabel.alignment = .center
         statusZoomLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusZoomLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
 
-        let moreBtn = NSButton(title: "More ▾", target: self, action: #selector(showMoreMenu(_:)))
-        moreBtn.bezelStyle = .rounded
-        moreBtn.controlSize = .small
-        moreBtn.translatesAutoresizingMaskIntoConstraints = false
+        let zoomStack = NSStackView(views: [zoomOutBtn, zoomFitBtn, statusZoomLabel, zoom100Btn, zoomInBtn])
+        zoomStack.orientation = .horizontal
+        zoomStack.spacing = 4
+        zoomStack.alignment = .centerY
+        zoomStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let moreBtn = ToolbarPillButton(title: "More ▾", symbolName: nil, isAccent: false, height: 21)
+        moreBtn.target = self
+        moreBtn.action = #selector(showMoreMenu(_:))
 
         statusBar.addSubview(statusColorSwatch)
         statusBar.addSubview(statusColorLabel)
-        statusBar.addSubview(statusZoomLabel)
+        statusBar.addSubview(zoomStack)
         statusBar.addSubview(moreBtn)
 
         root.addSubview(toolbar)
+        root.addSubview(subBar)
         root.addSubview(canvasView)
         root.addSubview(statusBar)
 
@@ -240,13 +376,32 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             toolbar.topAnchor.constraint(equalTo: root.topAnchor),
             toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            toolbar.heightAnchor.constraint(equalToConstant: 44),
+            toolbar.heightAnchor.constraint(equalToConstant: 46),
 
-            topRow.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 78), // clear traffic lights
+            topRow.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 76), // clear traffic lights
             topRow.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -10),
             topRow.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
-            canvasView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            toolbarHairline.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
+            toolbarHairline.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor),
+            toolbarHairline.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            toolbarHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            subBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            subBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            subBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            subBar.heightAnchor.constraint(equalToConstant: 36),
+
+            subRow.leadingAnchor.constraint(equalTo: subBar.leadingAnchor, constant: 12),
+            subRow.trailingAnchor.constraint(equalTo: subBar.trailingAnchor, constant: -10),
+            subRow.centerYAnchor.constraint(equalTo: subBar.centerYAnchor),
+
+            subHairline.leadingAnchor.constraint(equalTo: subBar.leadingAnchor),
+            subHairline.trailingAnchor.constraint(equalTo: subBar.trailingAnchor),
+            subHairline.bottomAnchor.constraint(equalTo: subBar.bottomAnchor),
+            subHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            canvasView.topAnchor.constraint(equalTo: subBar.bottomAnchor),
             canvasView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             canvasView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             canvasView.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -254,7 +409,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 28),
+            statusBar.heightAnchor.constraint(equalToConstant: 30),
+
+            statusHairline.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
+            statusHairline.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
+            statusHairline.topAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusHairline.heightAnchor.constraint(equalToConstant: 1),
 
             statusColorSwatch.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
             statusColorSwatch.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
@@ -263,27 +423,61 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
             statusColorLabel.leadingAnchor.constraint(equalTo: statusColorSwatch.trailingAnchor, constant: 8),
             statusColorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusColorLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusZoomLabel.leadingAnchor, constant: -12),
+            statusColorLabel.trailingAnchor.constraint(lessThanOrEqualTo: zoomStack.leadingAnchor, constant: -12),
 
             moreBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
             moreBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            statusZoomLabel.trailingAnchor.constraint(equalTo: moreBtn.leadingAnchor, constant: -10),
-            statusZoomLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusZoomLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 56)
+            zoomStack.trailingAnchor.constraint(equalTo: moreBtn.leadingAnchor, constant: -10),
+            zoomStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
         ])
 
         window.contentView = root
+        syncToolButtons()
+    }
+
+    // MARK: - Undo / Redo Observation
+
+    private func observeUndoNotifications(for window: NSWindow) {
+        guard let um = window.undoManager else { return }
+        let names: [Notification.Name] = [
+            .NSUndoManagerDidUndoChange,
+            .NSUndoManagerDidRedoChange,
+            .NSUndoManagerDidCloseUndoGroup,
+            .NSUndoManagerCheckpoint
+        ]
+        for name in names {
+            let obs = NotificationCenter.default.addObserver(forName: name, object: um, queue: .main) { [weak self] _ in
+                self?.syncUndoRedoVisibility()
+            }
+            undoObservers.append(obs)
+        }
+    }
+
+    private func syncUndoRedoVisibility() {
+        let canUndo = canvasView.canUndoDocument
+        let canRedo = canvasView.canRedoDocument
+        let hasHistory = canUndo || canRedo
+
+        undoRedoGroup.isHidden = !hasHistory
+        undoButton.isEnabled = canUndo
+        redoButton.isEnabled = canRedo
+
+        let undoName = canvasView.undoActionTitle
+        let redoName = canvasView.redoActionTitle
+        undoButton.toolTip = undoName.isEmpty ? "Undo (⌘Z)" : "Undo \(undoName) (⌘Z)"
+        redoButton.toolTip = redoName.isEmpty ? "Redo (⌘⇧Z)" : "Redo \(redoName) (⌘⇧Z)"
     }
 
     // MARK: - CanvasViewDelegate
 
     func canvasViewDidUpdateInspector(_ canvas: CanvasView, pixelColor: PixelColorInfo?, cursorPos: CGPoint, zoom: CGFloat, selectionRect: CGRect?) {
         statusZoomLabel.stringValue = "\(Int(round(zoom * 100)))%"
+        dimensionsLabel.stringValue = "\(Int(canvasView.canvasSize.width)) × \(Int(canvasView.canvasSize.height)) px"
         var parts: [String] = []
         if let px = pixelColor {
             statusColorSwatch.layer?.backgroundColor = px.nsColor.cgColor
-            parts.append("\(px.hexWithHash) (\(px.hexWithoutHash))")
+            parts.append("\(px.hexWithHash)")
             parts.append(px.rgbString)
             parts.append(px.oklchString)
         }
@@ -295,18 +489,260 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     }
 
     func canvasViewDidUpdateSelection(_ canvas: CanvasView, selectedAnnotation: ZappAnnotation?, rasterSelection: CGRect?) {
-        addPaddingButton.isHidden = (rasterSelection == nil)
         syncToolButtons()
+        syncUndoRedoVisibility()
+        syncFrameButtonState()
+        if let ann = selectedAnnotation {
+            colorWell.color = ann.strokeColor.nsColor
+            strokeSlider.doubleValue = Double(ann.strokeWidth)
+            strokeValueLabel.stringValue = "\(Int(round(ann.strokeWidth)))px"
+            syncColorSwatches(matching: ann.strokeColor.nsColor)
+        }
+        rebuildContextBar()
     }
 
     func canvasViewDidChangeDocument(_ canvas: CanvasView) {
+        syncUndoRedoVisibility()
+        syncFrameButtonState()
+        dimensionsLabel.stringValue = "\(Int(canvasView.canvasSize.width)) × \(Int(canvasView.canvasSize.height)) px"
+        rebuildContextBar()
         saveHistorySnapshot()
     }
 
     private func syncToolButtons() {
         for (tool, btn) in toolButtons {
-            btn.state = (tool == canvasView.currentTool) ? .on : .off
+            let active: Bool
+            if tool == .pixelate {
+                active = (canvasView.currentTool == .pixelate || canvasView.currentTool == .blur)
+            } else {
+                active = (tool == canvasView.currentTool)
+            }
+            btn.isToolActive = active
         }
+    }
+
+    private func syncFrameButtonState() {
+        let on = canvasView.backdrop.enabled || canvasView.backdrop.showWindowChrome
+        frameButton.isToolHighlighted = on
+    }
+
+    private func syncColorSwatches(matching color: NSColor? = nil) {
+        let target = (color ?? canvasView.strokeColor).usingColorSpace(.sRGB) ?? canvasView.strokeColor
+        for (hex, btn) in swatchButtons {
+            let c = CodableColor(hex: hex).nsColor
+            let dist = abs(c.redComponent - target.redComponent) + abs(c.greenComponent - target.greenComponent) + abs(c.blueComponent - target.blueComponent)
+            btn.isSelectedSwatch = dist < 0.08
+        }
+    }
+
+    // MARK: - Dynamic Contextual Bar
+
+    private func rebuildContextBar() {
+        for view in contextAreaStack.arrangedSubviews {
+            contextAreaStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        dimensionsLabel.stringValue = "\(Int(canvasView.canvasSize.width)) × \(Int(canvasView.canvasSize.height)) px"
+        let selAnn = canvasView.selectedAnnotation
+        let activeTool = canvasView.currentTool
+
+        // 1. Active crop/raster selection actions take top priority cleanly
+        if let sel = canvasView.rasterSelection, sel.width >= 4, sel.height >= 4 {
+            let cropBtn = ToolbarPillButton(title: "Crop ↵", symbolName: "crop", isAccent: true, height: 23)
+            cropBtn.target = self
+            cropBtn.action = #selector(ctxCropSelection)
+
+            let copySelBtn = ToolbarPillButton(title: "Copy", symbolName: "doc.on.clipboard", isAccent: false, height: 23)
+            copySelBtn.target = self
+            copySelBtn.action = #selector(ctxCopySelection)
+
+            let pixSelBtn = ToolbarPillButton(title: "Pixelate", symbolName: "checkerboard.rectangle", isAccent: false, height: 23)
+            pixSelBtn.target = self
+            pixSelBtn.action = #selector(ctxPixelateSelection)
+
+            let blurSelBtn = ToolbarPillButton(title: "Blur", symbolName: "eye.slash", isAccent: false, height: 23)
+            blurSelBtn.target = self
+            blurSelBtn.action = #selector(ctxBlurSelection)
+
+            let eraseBtn = ToolbarPillButton(title: "Erase Object", symbolName: "wand.and.stars", isAccent: false, height: 23)
+            eraseBtn.toolTip = "Content-aware object removal (Delete / Backspace)"
+            eraseBtn.target = self
+            eraseBtn.action = #selector(ctxEraseSelection)
+
+            let padBtn = ToolbarPillButton(title: "+Pad", symbolName: nil, isAccent: false, height: 23)
+            padBtn.target = self
+            padBtn.action = #selector(addPaddingClicked)
+
+            let clearBtn = ToolbarPillButton(title: "Clear", symbolName: nil, isAccent: false, height: 23)
+            clearBtn.target = self
+            clearBtn.action = #selector(ctxClearSelection)
+
+            for v in [cropBtn, copySelBtn, pixSelBtn, blurSelBtn, eraseBtn, padBtn, clearBtn] {
+                contextAreaStack.addArrangedSubview(v)
+            }
+            return
+        }
+
+        // 2. Unified Redact controls (Pixelate / Blur)
+        if activeTool == .pixelate || activeTool == .blur || selAnn?.kind == .pixelate || selAnn?.kind == .blur {
+            let isBlur = selAnn != nil ? (selAnn?.kind == .blur) : canvasView.redactUseBlur
+            let seg = NSSegmentedControl(labels: ["Pixelate", "Blur"], trackingMode: .selectOne, target: self, action: #selector(ctxRedactModeChanged(_:)))
+            seg.selectedSegment = isBlur ? 1 : 0
+            seg.controlSize = .small
+
+            let label = makeContextLabel("Strength:")
+            let currentScale = Double(selAnn?.redactionScale ?? canvasView.redactionScale)
+            let slider = NSSlider(value: currentScale, minValue: 6, maxValue: 34, target: self, action: #selector(ctxRedactionScaleChanged(_:)))
+            slider.controlSize = .mini
+            slider.translatesAutoresizingMaskIntoConstraints = false
+            slider.widthAnchor.constraint(equalToConstant: 82).isActive = true
+
+            let autoBtn = ToolbarPillButton(title: "Auto-Redact Secrets", symbolName: "eye.slash.fill", isAccent: false, height: 23)
+            autoBtn.target = self
+            autoBtn.action = #selector(autoRedactSecrets)
+
+            for v in [seg, label, slider, autoBtn] {
+                contextAreaStack.addArrangedSubview(v)
+            }
+            return
+        }
+
+        // 3. Arrow controls
+        if activeTool == .arrow || selAnn?.kind == .arrow {
+            let curStyle = selAnn?.arrowStyle ?? canvasView.arrowStyle
+            let seg = NSSegmentedControl(labels: ["Straight", "Curved", "Elbow"], trackingMode: .selectOne, target: self, action: #selector(ctxArrowStyleChanged(_:)))
+            seg.controlSize = .small
+            seg.selectedSegment = curStyle == .straight ? 0 : (curStyle == .curved ? 1 : 2)
+
+            let dbl = ToolbarPillButton(
+                title: "2-Head",
+                symbolName: "arrow.left.and.right",
+                isAccent: selAnn?.isDoubleHeaded ?? false,
+                height: 23
+            )
+            dbl.target = self
+            dbl.action = #selector(ctxToggleDoubleArrow)
+
+            let hint = makeContextLabel("Hold ⇧ to snap 45°")
+            for v in [seg, dbl, hint] { contextAreaStack.addArrangedSubview(v) }
+            return
+        }
+
+        // 4. Text / Callout controls
+        if activeTool == .text || activeTool == .callout || selAnn?.kind == .text || selAnn?.kind == .callout {
+            let curFont = Double(selAnn?.fontSize ?? canvasView.fontSize)
+            let fontLbl = makeContextLabel("Size \(Int(round(curFont)))px:")
+            let fontSlider = NSSlider(value: curFont, minValue: 16, maxValue: 84, target: self, action: #selector(ctxFontSizeChanged(_:)))
+            fontSlider.controlSize = .mini
+            fontSlider.translatesAutoresizingMaskIntoConstraints = false
+            fontSlider.widthAnchor.constraint(equalToConstant: 80).isActive = true
+
+            let pillOn = (selAnn?.fillColor.a ?? canvasView.fillOpacity) > 0.05
+            let pillBtn = ToolbarPillButton(title: "Pill BG", symbolName: "rectangle.fill", isAccent: pillOn, height: 23)
+            pillBtn.target = self
+            pillBtn.action = #selector(ctxToggleTextPill)
+
+            let tailOn = selAnn?.hasPointerTail ?? false
+            let tailBtn = ToolbarPillButton(title: "Pointer Tail", symbolName: "bubble.left.fill", isAccent: tailOn, height: 23)
+            tailBtn.target = self
+            tailBtn.action = #selector(ctxToggleTextTail)
+
+            for v in [fontLbl, fontSlider, pillBtn, tailBtn] { contextAreaStack.addArrangedSubview(v) }
+            return
+        }
+
+        // 5. Rectangle / Oval controls
+        if activeTool == .rectangle || activeTool == .oval || selAnn?.kind == .rectangle || selAnn?.kind == .oval {
+            let curAlpha = selAnn?.fillColor.a ?? canvasView.fillOpacity
+            let seg = NSSegmentedControl(labels: ["Outline", "Tint Fill", "Solid Fill"], trackingMode: .selectOne, target: self, action: #selector(ctxShapeFillChanged(_:)))
+            seg.controlSize = .small
+            seg.selectedSegment = curAlpha < 0.05 ? 0 : (curAlpha < 0.55 ? 1 : 2)
+            let hint = makeContextLabel("Hold ⇧ for 1:1")
+            for v in [seg, hint] { contextAreaStack.addArrangedSubview(v) }
+            return
+        }
+
+        // 6. Highlighter / Pen controls
+        if activeTool == .highlighter || selAnn?.kind == .highlighter {
+            let cap = selAnn?.highlighterCap ?? canvasView.highlighterCap
+            let seg = NSSegmentedControl(labels: ["Round Cap", "Square Cap"], trackingMode: .selectOne, target: self, action: #selector(ctxHighlighterCapChanged(_:)))
+            seg.controlSize = .small
+            seg.selectedSegment = cap == .round ? 0 : 1
+            let hint = makeContextLabel("Hold ⇧ for straight highlight")
+            for v in [seg, hint] { contextAreaStack.addArrangedSubview(v) }
+            return
+        }
+
+        if activeTool == .pen || selAnn?.kind == .pen {
+            let varWidth = selAnn?.penVariableWidth ?? canvasView.penVariableWidth
+            let btn = ToolbarPillButton(title: "Tapered Ink", symbolName: "scribble.variable", isAccent: varWidth, height: 23)
+            btn.target = self
+            btn.action = #selector(ctxTogglePenTaper)
+            contextAreaStack.addArrangedSubview(btn)
+            return
+        }
+
+        // 7. Step Counter controls
+        if activeTool == .stepCounter {
+            let lbl = makeContextLabel("Next badge: #\(canvasView.stepCounterNext)")
+            let resetBtn = ToolbarPillButton(title: "Reset #1", symbolName: "arrow.counterclockwise", isAccent: false, height: 23)
+            resetBtn.target = self
+            resetBtn.action = #selector(ctxResetSteps)
+            contextAreaStack.addArrangedSubview(lbl)
+            contextAreaStack.addArrangedSubview(resetBtn)
+            return
+        }
+
+        // 8. Spotlight controls
+        if activeTool == .spotlight || selAnn?.kind == .spotlight {
+            let dim = selAnn?.spotlightDimLevel ?? canvasView.spotlightDimLevel
+            let lbl = makeContextLabel("Background Dim:")
+            let seg = NSSegmentedControl(labels: ["40%", "60%", "80%"], trackingMode: .selectOne, target: self, action: #selector(ctxSpotlightDimChanged(_:)))
+            seg.controlSize = .small
+            seg.selectedSegment = dim <= 4 ? 0 : (dim <= 6 ? 1 : 2)
+            contextAreaStack.addArrangedSubview(lbl)
+            contextAreaStack.addArrangedSubview(seg)
+            return
+        }
+
+        // 9. Magnifier controls
+        if activeTool == .magnifier || selAnn?.kind == .magnifier {
+            let mag = selAnn?.magnification ?? canvasView.magnifierZoom
+            let lbl = makeContextLabel("Lens Zoom:")
+            let seg = NSSegmentedControl(labels: ["1.5×", "2.2×", "3.0×"], trackingMode: .selectOne, target: self, action: #selector(ctxMagnifierChanged(_:)))
+            seg.controlSize = .small
+            seg.selectedSegment = mag < 1.85 ? 0 : (mag < 2.6 ? 1 : 2)
+            contextAreaStack.addArrangedSubview(lbl)
+            contextAreaStack.addArrangedSubview(seg)
+            return
+        }
+
+        // 10. Select (without selection) & Slice hints
+        if activeTool == .select {
+            contextAreaStack.addArrangedSubview(makeContextLabel("Drag to crop, copy, or redact region  •  ⌘-click for smart UI box"))
+            return
+        }
+        if activeTool == .sliceCutout {
+            contextAreaStack.addArrangedSubview(makeContextLabel("Drag across a horizontal or vertical band to remove dead space"))
+            return
+        }
+
+        // 11. Idle / Nothing selected
+        let hint = makeContextLabel("Select a tool above to annotate — dragging now won't mark the screenshot")
+        let bordersBtn = ToolbarPillButton(title: "Borders & Chrome…", symbolName: "macwindow", isAccent: false, height: 23)
+        bordersBtn.target = self
+        bordersBtn.action = #selector(showBackdropPopover(_:))
+        contextAreaStack.addArrangedSubview(hint)
+        contextAreaStack.addArrangedSubview(bordersBtn)
+    }
+
+    private func makeContextLabel(_ text: String) -> NSTextField {
+        let tf = NSTextField(labelWithString: text)
+        tf.font = .systemFont(ofSize: 11.5, weight: .medium)
+        tf.textColor = .secondaryLabelColor
+        tf.lineBreakMode = .byTruncatingTail
+        return tf
     }
 
     private func saveHistorySnapshot() {
@@ -320,20 +756,163 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     @objc private func toolButtonClicked(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < toolbarTools.count else { return }
         let clicked = toolbarTools[sender.tag]
-        canvasView.currentTool = (canvasView.currentTool == clicked) ? nil : clicked
+        if clicked == .pixelate {
+            if canvasView.currentTool == .pixelate || canvasView.currentTool == .blur {
+                canvasView.currentTool = nil
+            } else {
+                canvasView.currentTool = canvasView.redactUseBlur ? .blur : .pixelate
+            }
+        } else {
+            canvasView.currentTool = (canvasView.currentTool == clicked) ? nil : clicked
+        }
         syncToolButtons()
+        rebuildContextBar()
+    }
+
+    @objc func undo(_ sender: Any?) { undoAction() }
+    @objc func redo(_ sender: Any?) { redoAction() }
+
+    @objc private func undoAction() {
+        canvasView.performUndo()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncUndoRedoVisibility()
+            self?.syncToolButtons()
+            self?.rebuildContextBar()
+        }
+    }
+
+    @objc private func redoAction() {
+        canvasView.performRedo()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncUndoRedoVisibility()
+            self?.syncToolButtons()
+            self?.rebuildContextBar()
+        }
+    }
+
+    @objc private func swatchClicked(_ sender: NSButton) {
+        guard sender.tag >= 0, sender.tag < presetColors.count else { return }
+        let col = CodableColor(hex: presetColors[sender.tag].hex).nsColor
+        colorWell.color = col
+        canvasView.strokeColor = col
+        canvasView.updateSelectedAnnotation { $0.strokeColor = CodableColor(nsColor: col) }
+        syncColorSwatches(matching: col)
     }
 
     @objc private func colorChanged() {
         canvasView.strokeColor = colorWell.color
         canvasView.updateSelectedAnnotation { $0.strokeColor = CodableColor(nsColor: colorWell.color) }
+        syncColorSwatches(matching: colorWell.color)
     }
 
     @objc private func strokeChanged() {
         let w = CGFloat(strokeSlider.doubleValue)
+        strokeValueLabel.stringValue = "\(Int(round(w)))px"
         canvasView.strokeWidth = w
         canvasView.updateSelectedAnnotation { $0.strokeWidth = w }
     }
+
+    // Contextual sub-bar handlers
+    @objc private func ctxCropSelection() { canvasView.applyCropToSelection() }
+    @objc private func ctxCopySelection() { _ = canvasView.copySelectedOrImage() }
+    @objc private func ctxPixelateSelection() { canvasView.applyRedactToSelection(useBlur: false) }
+    @objc private func ctxBlurSelection() { canvasView.applyRedactToSelection(useBlur: true) }
+    @objc private func ctxEraseSelection() { canvasView.eraseRasterSelectionObject() }
+    @objc private func ctxClearSelection() { canvasView.clearRasterSelection() }
+    @objc private func ctxResetSteps() { canvasView.resetStepCounter() }
+
+    @objc private func ctxRedactModeChanged(_ sender: NSSegmentedControl) {
+        let useBlur = (sender.selectedSegment == 1)
+        canvasView.redactUseBlur = useBlur
+        if canvasView.selectedAnnotation?.kind == .pixelate || canvasView.selectedAnnotation?.kind == .blur {
+            canvasView.updateSelectedAnnotation { $0.kind = useBlur ? .blur : .pixelate }
+        }
+        if canvasView.currentTool == .pixelate || canvasView.currentTool == .blur {
+            canvasView.currentTool = useBlur ? .blur : .pixelate
+        }
+        syncToolButtons()
+        rebuildContextBar()
+    }
+
+    @objc private func ctxRedactionScaleChanged(_ sender: NSSlider) {
+        let s = CGFloat(sender.doubleValue)
+        canvasView.redactionScale = s
+        canvasView.updateSelectedAnnotation { $0.redactionScale = s }
+    }
+
+    @objc private func ctxArrowStyleChanged(_ sender: NSSegmentedControl) {
+        let style: ArrowStyle = sender.selectedSegment == 0 ? .straight : (sender.selectedSegment == 1 ? .curved : .elbow)
+        canvasView.arrowStyle = style
+        canvasView.updateSelectedAnnotation { $0.arrowStyle = style }
+    }
+
+    @objc private func ctxToggleDoubleArrow() {
+        canvasView.updateSelectedAnnotation { $0.isDoubleHeaded.toggle() }
+        rebuildContextBar()
+    }
+
+    @objc private func ctxFontSizeChanged(_ sender: NSSlider) {
+        let sz = CGFloat(sender.doubleValue)
+        canvasView.fontSize = sz
+        canvasView.updateSelectedAnnotation { $0.fontSize = sz }
+    }
+
+    @objc private func ctxToggleTextPill() {
+        let newAlpha: CGFloat = canvasView.fillOpacity > 0.05 ? 0.0 : 0.85
+        canvasView.fillOpacity = newAlpha
+        canvasView.updateSelectedAnnotation {
+            let nextA: CGFloat = $0.fillColor.a > 0.05 ? 0.0 : 0.85
+            $0.fillColor = CodableColor(r: 0.08, g: 0.09, b: 0.12, a: nextA)
+        }
+        rebuildContextBar()
+    }
+
+    @objc private func ctxToggleTextTail() {
+        canvasView.updateSelectedAnnotation {
+            $0.hasPointerTail.toggle()
+            if $0.hasPointerTail && $0.tailTarget == nil {
+                $0.tailTarget = CGPoint(x: $0.rect.midX - 24, y: $0.rect.maxY + 28)
+            }
+        }
+        rebuildContextBar()
+    }
+
+    @objc private func ctxShapeFillChanged(_ sender: NSSegmentedControl) {
+        let alpha: CGFloat = sender.selectedSegment == 0 ? 0.0 : (sender.selectedSegment == 1 ? 0.18 : 0.85)
+        canvasView.fillOpacity = alpha
+        canvasView.updateSelectedAnnotation {
+            $0.fillColor = CodableColor(nsColor: $0.strokeColor.nsColor.withAlphaComponent(alpha))
+        }
+    }
+
+    @objc private func ctxHighlighterCapChanged(_ sender: NSSegmentedControl) {
+        let cap: HighlighterCapStyle = sender.selectedSegment == 0 ? .round : .square
+        canvasView.highlighterCap = cap
+        canvasView.updateSelectedAnnotation { $0.highlighterCap = cap }
+    }
+
+    @objc private func ctxTogglePenTaper() {
+        canvasView.penVariableWidth.toggle()
+        canvasView.updateSelectedAnnotation { $0.penVariableWidth.toggle() }
+        rebuildContextBar()
+    }
+
+    @objc private func ctxSpotlightDimChanged(_ sender: NSSegmentedControl) {
+        let level = sender.selectedSegment == 0 ? 4 : (sender.selectedSegment == 1 ? 6 : 8)
+        canvasView.spotlightDimLevel = level
+        canvasView.updateSelectedAnnotation { $0.spotlightDimLevel = level }
+    }
+
+    @objc private func ctxMagnifierChanged(_ sender: NSSegmentedControl) {
+        let z: CGFloat = sender.selectedSegment == 0 ? 1.5 : (sender.selectedSegment == 1 ? 2.2 : 3.0)
+        canvasView.magnifierZoom = z
+        canvasView.updateSelectedAnnotation { $0.magnification = z }
+    }
+
+    @objc private func zoomOutClicked() { canvasView.zoomStep(factor: 0.8) }
+    @objc private func zoomInClicked() { canvasView.zoomStep(factor: 1.25) }
+    @objc private func zoomFitClicked() { canvasView.zoomFitWindow() }
+    @objc private func zoom100Clicked() { canvasView.zoom100Percent() }
 
     @objc private func addPaddingClicked() {
         canvasView.addPaddingAroundSelection(16)
@@ -382,6 +961,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     @objc func rotateCCW() { canvasView.rotate90(clockwise: false) }
     @objc func resetCropAction() { canvasView.resetCrop() }
     @objc func rasterizeAction() { canvasView.rasterizeAnnotations() }
+    @objc func clearAnnotationsAction() { canvasView.clearAllAnnotations() }
 
     @objc func liftSubject() {
         let base = canvasView.baseImage
@@ -429,16 +1009,28 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
     @objc private func showMoreMenu(_ sender: NSButton) {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Add Capture Overlay...", action: #selector(addCaptureOverlay), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Auto-Trim Whitespace (⌘⇧T)", action: #selector(autoTrimWhitespaceAction), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Rotate 90° Clockwise", action: #selector(rotateCW), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Rotate 90° Counter-Clockwise", action: #selector(rotateCCW), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Resize Image…", action: #selector(showResizeFromMenu), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Lift Foreground Subject (⌘⇧B)", action: #selector(liftSubject), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Auto-Trim Whitespace (⌘⇧T)", action: #selector(autoTrimWhitespaceAction), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Add Capture Overlay…", action: #selector(addCaptureOverlay), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Reset Crop", action: #selector(resetCropAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Rasterize Annotations (⌘⇧R)", action: #selector(rasterizeAction), keyEquivalent: "").target = self
+        let clearItem = NSMenuItem(title: "Clear All Annotations", action: #selector(clearAnnotationsAction), keyEquivalent: "")
+        clearItem.target = self
+        clearItem.isEnabled = canvasView.hasAnnotations
+        menu.addItem(clearItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Save As… (⌘⇧S)", action: #selector(saveAsAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Print… (⌘⇧P)", action: #selector(printAction), keyEquivalent: "").target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    }
+
+    @objc private func showResizeFromMenu() {
+        showResizePopover(frameButton)
     }
 
     @objc private func autoTrimWhitespaceAction() {
@@ -463,7 +1055,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
 
-    // MARK: - Popovers (OCR, Backdrop, Resize, Local AI)
+    // MARK: - Popovers
 
     @objc private func showOCRPopover(_ sender: NSButton) {
         guard let cg = canvasView.compositeFinalImage() else { return }
@@ -479,8 +1071,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(rootView: BackdropPopoverView(
             config: canvasView.backdrop,
-            onChange: { [weak self] newConfig in
-                self?.canvasView.backdrop = newConfig
+            onChange: { [weak self] newConfig, actionName in
+                self?.canvasView.applyBackdrop(newConfig, undoActionName: actionName)
             }
         ))
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
@@ -543,7 +1135,6 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         return super.performKeyEquivalent(with: event)
     }
 
-    // Menu command hooks
     override func keyDown(with event: NSEvent) {
         if Int(event.keyCode) == kVK_Escape {
             handleEscapeKey()
@@ -569,14 +1160,206 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             case "s": saveAction(); return
             case "p": pinWindow(); return
             case "z":
-                if flags.contains(.shift) { canvasView.undoManager?.redo() }
-                else { canvasView.undoManager?.undo() }
+                if flags.contains(.shift) { redoAction() }
+                else { undoAction() }
                 return
             default: break
             }
         }
         super.keyDown(with: event)
     }
+}
+
+// MARK: - Pro UI Controls
+
+private final class ToolbarIconButton: NSButton {
+    var isToolActive: Bool = false {
+        didSet { updateAppearance() }
+    }
+    override var isEnabled: Bool {
+        didSet { updateAppearance() }
+    }
+    private var isHovered: Bool = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    init(symbolName: String, tooltip: String, size: CGFloat = 28, symbolSize: CGFloat = 13.5) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        let cfg = NSImage.SymbolConfiguration(pointSize: symbolSize, weight: .medium)
+        self.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: tooltip)?.withSymbolConfiguration(cfg)
+        self.toolTip = tooltip
+        self.isBordered = false
+        self.setButtonType(.momentaryPushIn)
+        self.imagePosition = .imageOnly
+        self.imageScaling = .scaleNone
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 7
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.widthAnchor.constraint(equalToConstant: size).isActive = true
+        self.heightAnchor.constraint(equalToConstant: size).isActive = true
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        guard let layer else { return }
+        alphaValue = isEnabled ? 1.0 : 0.34
+        if isToolActive {
+            layer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.95).cgColor
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.30).cgColor
+            contentTintColor = .white
+        } else if isHovered && isEnabled {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
+            layer.borderWidth = 0
+            contentTintColor = .white
+        } else {
+            layer.backgroundColor = NSColor.clear.cgColor
+            layer.borderWidth = 0
+            contentTintColor = NSColor.labelColor.withAlphaComponent(0.84)
+        }
+    }
+}
+
+private final class ToolbarPillButton: NSButton {
+    var isToolHighlighted: Bool = false {
+        didSet { updateAppearance() }
+    }
+    private let isAccent: Bool
+    private var isHovered: Bool = false
+    private var hoverTrackingArea: NSTrackingArea?
+
+    init(title: String, symbolName: String?, isAccent: Bool, height: CGFloat = 26) {
+        self.isAccent = isAccent
+        super.init(frame: NSRect(x: 0, y: 0, width: 64, height: height))
+        self.title = title
+        if let symbolName {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            self.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?.withSymbolConfiguration(cfg)
+            self.imagePosition = .imageLeading
+        } else {
+            self.imagePosition = .noImage
+        }
+        self.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        self.isBordered = false
+        self.setButtonType(.momentaryPushIn)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = height / 2
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.heightAnchor.constraint(equalToConstant: height).isActive = true
+        self.contentTintColor = isAccent ? .white : .labelColor
+        updateAppearance()
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let base = super.intrinsicContentSize
+        return NSSize(width: base.width + 18, height: bounds.height > 0 ? bounds.height : 26)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        updateAppearance()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        updateAppearance()
+    }
+
+    private func updateAppearance() {
+        guard let layer else { return }
+        if isAccent || isToolHighlighted {
+            layer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(isHovered ? 1.0 : 0.88).cgColor
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
+            contentTintColor = .white
+            attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [.font: font ?? .systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
+            )
+        } else {
+            layer.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.16 : 0.09).cgColor
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.11).cgColor
+            contentTintColor = .labelColor
+            attributedTitle = NSAttributedString(
+                string: title,
+                attributes: [.font: font ?? .systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.labelColor]
+            )
+        }
+    }
+}
+
+private final class ColorSwatchButton: NSButton {
+    var isSelectedSwatch: Bool = false {
+        didSet { updateAppearance() }
+    }
+    private let swatchColor: NSColor
+
+    init(color: NSColor, tooltip: String) {
+        self.swatchColor = color
+        super.init(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+        self.title = ""
+        self.toolTip = tooltip
+        self.isBordered = false
+        self.setButtonType(.momentaryPushIn)
+        self.wantsLayer = true
+        self.layer?.cornerRadius = 9
+        self.translatesAutoresizingMaskIntoConstraints = false
+        self.widthAnchor.constraint(equalToConstant: 18).isActive = true
+        self.heightAnchor.constraint(equalToConstant: 18).isActive = true
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func updateAppearance() {
+        guard let layer else { return }
+        layer.backgroundColor = swatchColor.cgColor
+        if isSelectedSwatch {
+            layer.borderWidth = 2.2
+            layer.borderColor = NSColor.white.cgColor
+        } else {
+            layer.borderWidth = 1
+            layer.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
+        }
+    }
+}
+
+private func makeStatusBarChip(title: String, tip: String, target: AnyObject?, action: Selector) -> NSButton {
+    let btn = ToolbarPillButton(title: title, symbolName: nil, isAccent: false, height: 20)
+    btn.toolTip = tip
+    btn.target = target
+    btn.action = action
+    return btn
 }
 
 private final class EditorWindow: NSWindow {
@@ -599,14 +1382,22 @@ private final class ToolbarDragSpacer: NSView {
     }
 }
 
-private func makeToolbarDivider() -> NSView {
+private func makeToolbarDivider(height: CGFloat = 18) -> NSView {
     let div = NSView()
     div.wantsLayer = true
     div.layer?.backgroundColor = NSColor.separatorColor.cgColor
     div.translatesAutoresizingMaskIntoConstraints = false
     div.widthAnchor.constraint(equalToConstant: 1).isActive = true
-    div.heightAnchor.constraint(equalToConstant: 18).isActive = true
+    div.heightAnchor.constraint(equalToConstant: height).isActive = true
     return div
+}
+
+private func makeHorizontalHairline() -> NSView {
+    let line = NSView()
+    line.wantsLayer = true
+    line.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+    line.translatesAutoresizingMaskIntoConstraints = false
+    return line
 }
 
 // MARK: - Draggable Toolbar Logo (NSFilePromiseProvider)
@@ -619,8 +1410,11 @@ private final class DraggableLogoView: NSView, NSDraggingSource, NSFilePromisePr
         self.canvasView = canvasView
         self.sourceAppName = sourceAppName
         super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
-        toolTip = "Drag file to Finder / Slack / Browser"
-        let img = NSImageView(frame: bounds.insetBy(dx: 3, dy: 3))
+        toolTip = "Drag finished screenshot to Finder / Slack / Browser"
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+        let img = NSImageView(frame: bounds.insetBy(dx: 4, dy: 4))
         img.image = NSImage(named: "MenuBarIcon") ?? NSImage(systemSymbolName: "bolt.square.fill", accessibilityDescription: "Zapp")
         img.image?.isTemplate = true
         img.contentTintColor = .controlAccentColor
@@ -759,13 +1553,13 @@ private struct OCRPopoverView: View {
 
 private struct BackdropPopoverView: View {
     @State var config: BackdropConfig
-    let onChange: (BackdropConfig) -> Void
+    let onChange: (BackdropConfig, String?) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle("Enable Backdrop", isOn: $config.enabled)
                 .font(.headline)
-                .onChange(of: config) { _, val in onChange(val) }
+                .onChange(of: config.enabled) { _, _ in onChange(config, "Toggle Backdrop") }
 
             HStack(spacing: 8) {
                 ForEach(BackdropRenderer.presets, id: \.name) { preset in
@@ -774,7 +1568,7 @@ private struct BackdropPopoverView: View {
                         config.gradientStart = CodableColor(hex: preset.start)
                         config.gradientMid = CodableColor(hex: preset.mid)
                         config.gradientEnd = CodableColor(hex: preset.end)
-                        onChange(config)
+                        onChange(config, "Backdrop Preset")
                     } label: {
                         LinearGradient(
                             colors: [
@@ -795,12 +1589,12 @@ private struct BackdropPopoverView: View {
             HStack {
                 Text("Padding").frame(width: 72, alignment: .leading)
                 Slider(value: $config.padding, in: 0...160)
-                    .onChange(of: config) { _, val in onChange(val) }
+                    .onChange(of: config.padding) { _, _ in onChange(config, nil) }
             }
             HStack {
                 Text("Corners").frame(width: 72, alignment: .leading)
                 Slider(value: $config.cornerRadius, in: 0...64, step: 2)
-                    .onChange(of: config) { _, val in onChange(val) }
+                    .onChange(of: config.cornerRadius) { _, _ in onChange(config, nil) }
                 Text(config.cornerRadius <= 0 ? "Off" : "\(Int(config.cornerRadius))px")
                     .font(.caption)
                     .monospacedDigit()
@@ -810,7 +1604,7 @@ private struct BackdropPopoverView: View {
             HStack {
                 Text("Shadow").frame(width: 72, alignment: .leading)
                 Slider(value: $config.shadowRadius, in: 0...60, step: 2)
-                    .onChange(of: config) { _, val in onChange(val) }
+                    .onChange(of: config.shadowRadius) { _, _ in onChange(config, nil) }
                 Text(config.shadowRadius <= 0 ? "Off" : "\(Int(config.shadowRadius))px")
                     .font(.caption)
                     .monospacedDigit()
@@ -825,6 +1619,7 @@ private struct BackdropPopoverView: View {
                 Button("Set Default") {
                     AppSettings.shared.screenshotCornerRadius = config.cornerRadius
                     AppSettings.shared.screenshotShadowRadius = config.shadowRadius
+                    ToastHUD.shared.show(message: "Default Borders Saved", symbol: "checkmark.circle")
                 }
                 .controlSize(.mini)
                 .buttonStyle(.bordered)
@@ -838,16 +1633,16 @@ private struct BackdropPopoverView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: config.aspectRatio) { _, _ in onChange(config) }
+            .onChange(of: config.aspectRatio) { _, _ in onChange(config, "Backdrop Aspect") }
 
             Toggle("macOS Window Chrome ● ● ●", isOn: $config.showWindowChrome)
-                .onChange(of: config.showWindowChrome) { _, _ in onChange(config) }
+                .onChange(of: config.showWindowChrome) { _, _ in onChange(config, "Toggle Window Chrome") }
 
             if config.showWindowChrome {
                 HStack {
                     Text("Bar Size").frame(width: 72, alignment: .leading)
                     Slider(value: $config.windowChromeHeight, in: 36...120, step: 2)
-                        .onChange(of: config) { _, val in onChange(val) }
+                        .onChange(of: config.windowChromeHeight) { _, _ in onChange(config, nil) }
                     Text("\(Int(config.windowChromeHeight))px")
                         .font(.caption)
                         .monospacedDigit()
@@ -856,10 +1651,10 @@ private struct BackdropPopoverView: View {
                 }
                 HStack {
                     Toggle("Dark Bar", isOn: $config.windowChromeDark)
-                        .onChange(of: config.windowChromeDark) { _, _ in onChange(config) }
+                        .onChange(of: config.windowChromeDark) { _, _ in onChange(config, "Window Chrome Theme") }
                     TextField("Window Title", text: $config.windowChromeTitle)
                         .textFieldStyle(.roundedBorder)
-                        .onChange(of: config.windowChromeTitle) { _, _ in onChange(config) }
+                        .onChange(of: config.windowChromeTitle) { _, _ in onChange(config, nil) }
                 }
             }
         }
@@ -922,8 +1717,8 @@ private struct ToolStylePopoverView: View {
     @State private var fillOpacity: Double
     @State private var fontSize: Double
     @State private var arrowStyle: ArrowStyle
-    @State private var textRedactMode: TextRedactMode
     @State private var spotlightDim: Int
+    @State private var isRoughStyle: Bool
     @State private var hasPointerTail: Bool = false
 
     init(canvasView: CanvasView) {
@@ -931,8 +1726,9 @@ private struct ToolStylePopoverView: View {
         _fillOpacity = State(initialValue: Double(canvasView.fillOpacity))
         _fontSize = State(initialValue: Double(canvasView.fontSize))
         _arrowStyle = State(initialValue: canvasView.arrowStyle)
-        _textRedactMode = State(initialValue: canvasView.textRedactMode)
         _spotlightDim = State(initialValue: canvasView.spotlightDimLevel)
+        _isRoughStyle = State(initialValue: canvasView.isRoughStyle)
+        _hasPointerTail = State(initialValue: canvasView.selectedAnnotation?.hasPointerTail ?? false)
     }
 
     var body: some View {
@@ -974,20 +1770,16 @@ private struct ToolStylePopoverView: View {
                 canvasView.updateSelectedAnnotation { $0.arrowStyle = val }
             }
 
-            Picker("Text Redact", selection: $textRedactMode) {
-                Text("Blur Text").tag(TextRedactMode.blur)
-                Text("Erase Text").tag(TextRedactMode.erase)
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: textRedactMode) { _, val in
-                canvasView.textRedactMode = val
-                canvasView.updateSelectedAnnotation { $0.textRedactMode = val }
-            }
-
             Stepper("Spotlight Dim: \(spotlightDim * 10)%", value: $spotlightDim, in: 1...9)
                 .onChange(of: spotlightDim) { _, val in
                     canvasView.spotlightDimLevel = val
                     canvasView.updateSelectedAnnotation { $0.spotlightDimLevel = val }
+                }
+
+            Toggle("Hand-Drawn Rough Style", isOn: $isRoughStyle)
+                .onChange(of: isRoughStyle) { _, on in
+                    canvasView.isRoughStyle = on
+                    canvasView.updateSelectedAnnotation { $0.isRough = on }
                 }
 
             Toggle("Text Pointer Tail (selected text)", isOn: $hasPointerTail)
