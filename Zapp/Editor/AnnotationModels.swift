@@ -59,10 +59,32 @@ enum EditorTool: String, CaseIterable, Codable, Identifiable {
         case .callout: return "bubble.left.fill"
         case .keycap: return "command.square.fill"
         case .magnifier: return "plus.magnifyingglass"
-        case .pixelate: return "squareshape.split.3x3"
-        case .blur: return "drop.halffull"
+        case .pixelate: return "checkerboard.rectangle"
+        case .blur: return "aqi.medium"
         case .textBlur: return "text.viewfinder"
         case .ruler: return "ruler"
+        }
+    }
+
+    var tooltip: String {
+        switch self {
+        case .select: return "Crop & Select — Drag to crop or click annotations to move & resize"
+        case .sliceCutout: return "Slice Cutout — Drag a horizontal or vertical strip to remove extra space"
+        case .arrow: return "Arrow — Drag to point at UI elements (drag yellow dot to curve)"
+        case .rectangle: return "Rectangle — Highlight a region with a rounded box"
+        case .oval: return "Oval — Circle or highlight buttons, icons, or targets"
+        case .pen: return "Freehand Pen — Sketch smooth variable-width ink strokes"
+        case .highlighter: return "Highlighter — Mark text or UI cleanly with translucent color"
+        case .spotlight: return "Spotlight — Dim the background to spotlight one focal area"
+        case .stepCounter: return "Step Counter — Click to stamp numbered steps (1, 2, 3…)"
+        case .text: return "Text — Click anywhere to add a customizable text label"
+        case .callout: return "Callout Bubble — Click to add a speech note with a draggable pointer tail"
+        case .keycap: return "Keycap Badge — Stamp styled keyboard shortcut badges"
+        case .magnifier: return "Magnifier — Drag a lens to zoom in on fine pixel details"
+        case .pixelate: return "Pixelate Redact — Hide passwords, names, or secrets with mosaic blocks"
+        case .blur: return "Blur Redact — Smoothly blur sensitive areas or text"
+        case .textBlur: return "Text Erase — Drag over text to blur or erase it seamlessly"
+        case .ruler: return "Pixel Ruler — Measure exact pixel spacing and element bounds"
         }
     }
 }
@@ -159,9 +181,9 @@ struct ZappAnnotation: Codable, Identifiable, Equatable {
     // Styling
     var strokeColor: CodableColor = CodableColor(r: 1.0, g: 0.22, b: 0.24, a: 1.0)
     var fillColor: CodableColor = CodableColor(r: 1.0, g: 0.22, b: 0.24, a: 0.0)
-    var strokeWidth: CGFloat = 4.0
+    var strokeWidth: CGFloat = 8.0
     var opacity: CGFloat = 1.0
-    var cornerRadius: CGFloat = 4.0
+    var cornerRadius: CGFloat = 6.0
 
     // Rough hand-drawn style
     var isRough: Bool = false
@@ -181,7 +203,7 @@ struct ZappAnnotation: Codable, Identifiable, Equatable {
 
     // Text label
     var text: String = "Text"
-    var fontSize: CGFloat = 20
+    var fontSize: CGFloat = 36
     var hasPointerTail: Bool = false
     var tailTarget: CGPoint? = nil
 
@@ -333,7 +355,7 @@ enum ColorVisionMode: String, CaseIterable, Identifiable {
 struct BackdropConfig: Codable, Equatable {
     var enabled: Bool = false
     var padding: CGFloat = 48
-    var cornerRadius: CGFloat = 14
+    var cornerRadius: CGFloat = 16
     var shadowRadius: CGFloat = 24
     var shadowOpacity: CGFloat = 0.38
     var gradientStart: CodableColor = CodableColor(hex: "#6366F1")

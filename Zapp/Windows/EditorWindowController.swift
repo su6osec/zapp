@@ -15,7 +15,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         .spotlight, .stepCounter, .text, .callout, .magnifier, .pixelate, .blur
     ]
     private let colorWell = NSColorWell()
-    private let strokeSlider = NSSlider(value: 4.0, minValue: 1.0, maxValue: 16.0, target: nil, action: nil)
+    private let strokeSlider = NSSlider(value: 8.0, minValue: 2.0, maxValue: 28.0, target: nil, action: nil)
     private let addPaddingButton = NSButton()
     private let statusColorSwatch = NSView()
     private let statusColorLabel = NSTextField(labelWithString: "Hover to inspect pixel • Tab copies HEX")
@@ -112,7 +112,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         for (idx, tool) in toolbarTools.enumerated() {
             let btn = NSButton()
             btn.image = NSImage(systemSymbolName: tool.symbolName, accessibilityDescription: tool.label)
-            btn.toolTip = tool.label
+            btn.toolTip = tool.tooltip
             btn.bezelStyle = .accessoryBarAction
             btn.setButtonType(.toggle)
             btn.state = (tool == canvasView.currentTool) ? .on : .off
@@ -129,6 +129,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
         // Color & Stroke controls
         colorWell.color = canvasView.strokeColor
+        colorWell.toolTip = "Annotation Color — Pick stroke, text, and highlight color"
         colorWell.target = self
         colorWell.action = #selector(colorChanged)
         colorWell.translatesAutoresizingMaskIntoConstraints = false
@@ -138,14 +139,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
         strokeSlider.target = self
         strokeSlider.action = #selector(strokeChanged)
-        strokeSlider.toolTip = "Stroke Width"
+        strokeSlider.toolTip = "Stroke Width — Adjust thickness for arrows, shapes, and pen strokes (2–28 px)"
         strokeSlider.translatesAutoresizingMaskIntoConstraints = false
         strokeSlider.widthAnchor.constraint(equalToConstant: 56).isActive = true
         topRow.addArrangedSubview(strokeSlider)
 
         let styleBtn = NSButton()
         styleBtn.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Tool Style Options")
-        styleBtn.toolTip = "Style Options"
+        styleBtn.toolTip = "Style Options — Adjust font size, fill opacity, arrow curve/elbow, text redaction & spotlight dim"
         styleBtn.bezelStyle = .accessoryBarAction
         styleBtn.target = self
         styleBtn.action = #selector(showStylePopover(_:))
@@ -169,15 +170,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
         // Action Buttons (Vision, Backdrop, Transforms, Export)
         let actionSpecs: [(symbol: String, tip: String, sel: Selector)] = [
-            ("text.viewfinder", "OCR & QR Code", #selector(showOCRPopover(_:))),
-            ("eye.slash.fill", "Auto-Redact Secrets", #selector(autoRedactSecrets)),
-            ("person.crop.rectangle", "Subject Lift (⌘⇧B)", #selector(liftSubject)),
-            ("photo.artframe", "Backdrop & Gradient", #selector(showBackdropPopover(_:))),
-            ("rotate.right", "Rotate 90° CW", #selector(rotateCW)),
-            ("arrow.up.left.and.arrow.down.right", "Resize Image", #selector(showResizePopover(_:))),
-            ("pin.fill", "Pin Floating Window", #selector(pinWindow)),
-            ("doc.on.clipboard", "Copy (⌘C)", #selector(copyFullImageAction)),
-            ("square.and.arrow.down", "Save (⌘S)", #selector(saveAction))
+            ("text.viewfinder", "OCR & QR Code — Extract readable text or scan QR codes", #selector(showOCRPopover(_:))),
+            ("eye.slash.fill", "Auto-Redact Secrets — Automatically detect and pixelate emails, API keys, tokens & IPs", #selector(autoRedactSecrets)),
+            ("person.crop.rectangle", "Subject Lift (⌘⇧B) — Remove background and isolate foreground subject", #selector(liftSubject)),
+            ("photo.artframe", "Backdrop & Rounded Borders — Customize corner radius, gradient frame, macOS window chrome & shadow", #selector(showBackdropPopover(_:))),
+            ("rotate.right", "Rotate 90° CW — Rotate the image 90 degrees clockwise", #selector(rotateCW)),
+            ("arrow.up.left.and.arrow.down.right", "Resize Image — Change output width and height", #selector(showResizePopover(_:))),
+            ("pin.fill", "Pin Floating Window — Keep this image floating always-on-top", #selector(pinWindow)),
+            ("doc.on.clipboard", "Copy (⌘C) — Copy finished image to clipboard", #selector(copyFullImageAction)),
+            ("square.and.arrow.down", "Save (⌘S) — Save finished image to your Save Folder", #selector(saveAction))
         ]
         for spec in actionSpecs {
             let btn = NSButton()
@@ -318,7 +319,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
     @objc private func toolButtonClicked(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < toolbarTools.count else { return }
-        canvasView.currentTool = toolbarTools[sender.tag]
+        let clicked = toolbarTools[sender.tag]
+        canvasView.currentTool = (canvasView.currentTool == clicked) ? nil : clicked
         syncToolButtons()
     }
 
@@ -797,8 +799,24 @@ private struct BackdropPopoverView: View {
             }
             HStack {
                 Text("Corners").frame(width: 72, alignment: .leading)
-                Slider(value: $config.cornerRadius, in: 0...40)
+                Slider(value: $config.cornerRadius, in: 0...48, step: 2)
                     .onChange(of: config) { _, val in onChange(val) }
+                Text(config.cornerRadius <= 0 ? "Off" : "\(Int(config.cornerRadius))px")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+            }
+            HStack {
+                Text("Applies to screenshots even without backdrop.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button("Set Default") {
+                    AppSettings.shared.screenshotCornerRadius = config.cornerRadius
+                }
+                .controlSize(.mini)
+                .buttonStyle(.bordered)
             }
             HStack {
                 Text("Shadow").frame(width: 72, alignment: .leading)
@@ -823,14 +841,14 @@ private struct BackdropPopoverView: View {
                 HStack {
                     Toggle("Dark Bar", isOn: $config.windowChromeDark)
                         .onChange(of: config.windowChromeDark) { _, _ in onChange(config) }
-                    TextField("Title", text: $config.windowChromeTitle)
+                    TextField("Window Title", text: $config.windowChromeTitle)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: config.windowChromeTitle) { _, _ in onChange(config) }
                 }
             }
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 324)
     }
 }
 
@@ -918,11 +936,16 @@ private struct ToolStylePopoverView: View {
 
             HStack {
                 Text("Font Size").frame(width: 85, alignment: .leading)
-                Slider(value: $fontSize, in: 11...48)
+                Slider(value: $fontSize, in: 14...96, step: 1)
                     .onChange(of: fontSize) { _, val in
                         canvasView.fontSize = CGFloat(val)
                         canvasView.updateSelectedAnnotation { $0.fontSize = CGFloat(val) }
                     }
+                Text("\(Int(fontSize))px")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 36, alignment: .trailing)
             }
 
             Picker("Arrow Style", selection: $arrowStyle) {

@@ -240,6 +240,26 @@ struct SettingsView: View {
 
     private var captureTab: some View {
         Form {
+            Section("Screenshot Borders") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Rounded Corners")
+                        Spacer()
+                        Slider(value: Binding(
+                            get: { Double(settings.screenshotCornerRadius) },
+                            set: { settings.screenshotCornerRadius = CGFloat($0) }
+                        ), in: 0...48, step: 2)
+                        .frame(width: 180)
+                        Text(settings.screenshotCornerRadius <= 0 ? "Off" : "\(Int(settings.screenshotCornerRadius)) px")
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                    settingCaption("Automatically apply rounded corners with transparent edges to screenshots you take (0 turns rounding off).")
+                }
+                .padding(.vertical, 2)
+            }
+
             Section("Window Capture") {
                 describedPicker(
                     "Window Backdrop",

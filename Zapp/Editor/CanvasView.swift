@@ -13,8 +13,12 @@ final class CanvasView: NSView {
     // Document State
     private(set) var originalUncroppedImage: CGImage
     private(set) var baseImage: CGImage {
-        didSet { simulatedBaseImage = nil }
+        didSet {
+            simulatedBaseImage = nil
+            baseImageHasTransparentCorners = BackdropRenderer.imageHasTransparentCorners(baseImage)
+        }
     }
+    private var baseImageHasTransparentCorners: Bool = false
     var colorVisionMode: ColorVisionMode = .normal {
         didSet {
             simulatedBaseImage = nil
@@ -39,18 +43,20 @@ final class CanvasView: NSView {
 
     private var cachedBuffer: BitmapBuffer?
 
-    // Tool & Style State
-    var currentTool: EditorTool = .arrow {
+    // Tool & Style State (nothing selected by default until user picks a tool)
+    var currentTool: EditorTool? = nil {
         didSet {
             finishInlineTextEditing()
             rulerPreview = nil
             needsDisplay = true
+            let selAnn = selectedAnnotationID.flatMap { id in annotations.first(where: { $0.id == id }) }
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selAnn, rasterSelection: rasterSelection)
         }
     }
     var strokeColor: NSColor = NSColor(srgbRed: 1.0, green: 0.22, blue: 0.24, alpha: 1.0)
     var fillOpacity: CGFloat = 0.0
-    var strokeWidth: CGFloat = 4.0
-    var fontSize: CGFloat = 20.0
+    var strokeWidth: CGFloat = 8.0
+    var fontSize: CGFloat = 36.0
     var isRoughStyle: Bool = false
     var arrowStyle: ArrowStyle = .straight
     var textRedactMode: TextRedactMode = .blur
@@ -124,6 +130,7 @@ final class CanvasView: NSView {
     init(cgImage: CGImage, snapshot: ZappDocumentSnapshot? = nil) {
         self.originalUncroppedImage = cgImage
         self.baseImage = cgImage
+        self.baseImageHasTransparentCorners = BackdropRenderer.imageHasTransparentCorners(cgImage)
         let sz = CGSize(width: cgImage.width, height: cgImage.height)
         self.imageSize = sz
         self.canvasSize = sz
@@ -136,6 +143,8 @@ final class CanvasView: NSView {
             self.backdrop = snap.backdrop
             let maxStep = snap.annotations.filter { $0.kind == .stepCounter }.map(\.stepNumber).max() ?? 0
             self.stepCounterNext = maxStep + 1
+        } else {
+            self.backdrop.cornerRadius = AppSettings.shared.screenshotCornerRadius
         }
 
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -642,7 +651,7 @@ final class CanvasView: NSView {
             ToastHUD.shared.show(message: "Selection Copied")
             return true
         }
-        if currentTool == .select,
+        if (currentTool == .select || currentTool == nil),
            let id = selectedAnnotationID,
            let ann = annotations.first(where: { $0.id == id }) {
             copiedAnnotation = ann
@@ -970,7 +979,7 @@ final class CanvasView: NSView {
         }
 
         // Hit-test existing annotations (in reverse draw order)
-        if currentTool == .select || event.clickCount == 2 {
+        if currentTool == nil || currentTool == .select || event.clickCount == 2 {
             if let hitIdx = hitTestAnnotation(at: docPt) {
                 var hit = annotations.remove(at: hitIdx)
                 // Selecting brings object to frontmost z-layer within its zBucket
@@ -1005,7 +1014,15 @@ final class CanvasView: NSView {
         selectedAnnotationID = nil
         delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: rasterSelection)
 
-        if currentTool == .select {
+        guard let activeTool = currentTool else {
+            rasterSelection = nil
+            contrastReport = nil
+            needsDisplay = true
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: nil)
+            return
+        }
+
+        if activeTool == .select {
             dragMode = .drawRasterSelection
             dragStartDocPt = docPt
             rasterSelection = CGRect(origin: docPt, size: .zero)
@@ -1014,7 +1031,7 @@ final class CanvasView: NSView {
             return
         }
 
-        if currentTool == .sliceCutout {
+        if activeTool == .sliceCutout {
             dragMode = .drawSliceCutout
             dragStartDocPt = docPt
             sliceStripRect = CGRect(origin: docPt, size: .zero)
@@ -1022,9 +1039,9 @@ final class CanvasView: NSView {
             return
         }
 
-        if currentTool == .keycap {
+        if activeTool == .keycap {
             let prev = captureUndoState()
-            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 110, height: fontSize + 18)
+            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 150, height: fontSize + 24)
             let ann = ZappAnnotation(
                 kind: .keycap,
                 rect: r,
@@ -1040,9 +1057,9 @@ final class CanvasView: NSView {
             return
         }
 
-        if currentTool == .callout {
+        if activeTool == .callout {
             let prev = captureUndoState()
-            let r = CGRect(x: docPt.x, y: docPt.y - 68, width: 170, height: 54)
+            let r = CGRect(x: docPt.x, y: docPt.y - 96, width: 280, height: 86)
             let ann = ZappAnnotation(
                 kind: .callout,
                 rect: r,
@@ -1051,7 +1068,7 @@ final class CanvasView: NSView {
                 text: "Callout note",
                 fontSize: fontSize,
                 hasPointerTail: true,
-                tailTarget: CGPoint(x: r.minX + 26, y: r.maxY + 24)
+                tailTarget: CGPoint(x: r.minX + 36, y: r.maxY + 32)
             )
             annotations.append(ann)
             selectedAnnotationID = ann.id
@@ -1061,9 +1078,9 @@ final class CanvasView: NSView {
             return
         }
 
-        if currentTool == .stepCounter {
+        if activeTool == .stepCounter {
             let prev = captureUndoState()
-            let r = CGRect(x: docPt.x - 16, y: docPt.y - 16, width: 32, height: 32)
+            let r = CGRect(x: docPt.x - 26, y: docPt.y - 26, width: 52, height: 52)
             let ann = ZappAnnotation(
                 kind: .stepCounter,
                 rect: r,
@@ -1079,9 +1096,9 @@ final class CanvasView: NSView {
             return
         }
 
-        if currentTool == .text {
+        if activeTool == .text {
             let prev = captureUndoState()
-            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 160, height: fontSize + 14)
+            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 240, height: fontSize + 22)
             let ann = ZappAnnotation(
                 kind: .text,
                 rect: r,
@@ -1593,13 +1610,13 @@ final class CanvasView: NSView {
         let viewRect = CGRect(
             origin: docToView(annotation.rect.origin),
             size: CGSize(
-                width: max(180, annotation.rect.width * zoomScale),
-                height: max(36, annotation.rect.height * zoomScale)
+                width: max(240, annotation.rect.width * zoomScale),
+                height: max(48, annotation.rect.height * zoomScale)
             )
         )
         let tv = InlineAnnotationTextView(frame: viewRect)
         tv.string = annotation.text
-        let font = NSFont.systemFont(ofSize: max(11, annotation.fontSize * zoomScale), weight: .semibold)
+        let font = NSFont.systemFont(ofSize: max(15, annotation.fontSize * zoomScale), weight: .semibold)
         tv.font = font
         tv.textColor = annotation.strokeColor.nsColor
         tv.backgroundColor = NSColor.black.withAlphaComponent(0.55)
@@ -1641,9 +1658,9 @@ final class CanvasView: NSView {
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: attrs
             )
-            let padW: CGFloat = annotations[idx].kind == .callout ? 28 : 22
-            let padH: CGFloat = annotations[idx].kind == .callout ? 20 : 12
-            annotations[idx].rect.size = CGSize(width: max(56, ceil(boundsRect.width) + padW), height: max(30, ceil(boundsRect.height) + padH))
+            let padW: CGFloat = annotations[idx].kind == .callout ? 36 : 24
+            let padH: CGFloat = annotations[idx].kind == .callout ? 26 : 16
+            annotations[idx].rect.size = CGSize(width: max(80, ceil(boundsRect.width) + padW), height: max(44, ceil(boundsRect.height) + padH))
             registerUndo(actionName: "Edit Text", previousState: prev)
             needsDisplay = true
         }
@@ -1812,6 +1829,31 @@ final class CanvasView: NSView {
                     height: dotR * 2
                 ))
             }
+            if !backdrop.windowChromeTitle.isEmpty {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .center
+                paragraph.lineBreakMode = .byTruncatingTail
+                let titleFont = NSFont.systemFont(ofSize: max(10, 13 * zoomScale), weight: .semibold)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: titleFont,
+                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.86) : NSColor.black.withAlphaComponent(0.76),
+                    .paragraphStyle: paragraph
+                ]
+                let str = backdrop.windowChromeTitle as NSString
+                let sz = str.size(withAttributes: attrs)
+                let leftPad = 76 * zoomScale
+                let availW = max(20, barRect.width - leftPad * 2)
+                let drawRect = CGRect(
+                    x: barRect.minX + leftPad,
+                    y: barRect.midY - sz.height / 2,
+                    width: availW,
+                    height: sz.height
+                )
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                str.draw(in: drawRect, withAttributes: attrs)
+                NSGraphicsContext.restoreGraphicsState()
+            }
         }
 
         // Document coordinate transform
@@ -1820,7 +1862,7 @@ final class CanvasView: NSView {
         ctx.scaleBy(x: zoomScale, y: zoomScale)
         ctx.interpolationQuality = zoomScale >= 2.0 ? .none : .high
 
-        // Draw base image (clipped to rounded corners if backdrop enabled)
+        // Draw base image (clipped to rounded corners if backdrop enabled OR rounded screenshot borders set)
         ctx.saveGState()
         if backdrop.enabled {
             let cardPath = CGPath(
@@ -1830,6 +1872,16 @@ final class CanvasView: NSView {
                 transform: nil
             )
             ctx.addPath(cardPath)
+            ctx.clip()
+        } else if backdrop.cornerRadius > 0 && !baseImageHasTransparentCorners {
+            let r = min(backdrop.cornerRadius, min(imageSize.width, imageSize.height) / 2)
+            let imgPath = CGPath(
+                roundedRect: CGRect(origin: imageOrigin, size: imageSize),
+                cornerWidth: r,
+                cornerHeight: r,
+                transform: nil
+            )
+            ctx.addPath(imgPath)
             ctx.clip()
         }
         ctx.translateBy(x: imageOrigin.x, y: imageOrigin.y + imageSize.height)

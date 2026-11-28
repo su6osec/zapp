@@ -11,6 +11,59 @@ enum BackdropRenderer {
         ("Mint Frost", "#A7F3D0", "#6EE7B7", "#3B82F6")
     ]
 
+    /// Fast 4-corner alpha probe so window captures that already include transparent shadow padding
+    /// aren't re-clipped on top of their outer drop shadow.
+    static func imageHasTransparentCorners(_ cgImage: CGImage) -> Bool {
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 0, h > 0, let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return false }
+        let points = [(0, 0), (max(0, w - 1), 0), (0, max(0, h - 1)), (max(0, w - 1), max(0, h - 1))]
+        var pixel = [UInt8](repeating: 255, count: 4)
+        for (px, py) in points {
+            guard let cropped = cgImage.cropping(to: CGRect(x: px, y: py, width: 1, height: 1)),
+                  let ctx = CGContext(
+                    data: &pixel,
+                    width: 1,
+                    height: 1,
+                    bitsPerComponent: 8,
+                    bytesPerRow: 4,
+                    space: cs,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { continue }
+            ctx.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+            ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            if pixel[3] < 245 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Applies rounded corners with transparent outside pixels when `cornerRadius > 0`
+    /// and the image doesn't already carry transparent outer margins.
+    static func roundedImageIfNeeded(_ cgImage: CGImage, cornerRadius: CGFloat) -> CGImage {
+        guard cornerRadius > 0, !imageHasTransparentCorners(cgImage) else { return cgImage }
+        let w = cgImage.width
+        let h = cgImage.height
+        guard w > 1, h > 1,
+              let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: w * 4,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else { return cgImage }
+        let r = min(cornerRadius, min(CGFloat(w), CGFloat(h)) / 2)
+        let path = CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil)
+        ctx.addPath(path)
+        ctx.clip()
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? cgImage
+    }
+
     /// Renders the full document (virtual canvas + base image + annotations + optional Backdrop) into a crisp CGImage.
     static func compositeDocument(
         baseImage: CGImage,
@@ -40,8 +93,20 @@ enum BackdropRenderer {
         contentCtx.translateBy(x: -targetRect.origin.x, y: CGFloat(contentH) + targetRect.origin.y)
         contentCtx.scaleBy(x: 1, y: -1)
 
-        // Draw base image (inner flip needed because CGContext.draw expects bottom-up Y)
+        // Draw base image (clipped to rounded corners when enabled via backdrop.cornerRadius on solid screenshots)
         contentCtx.saveGState()
+        if !backdrop.enabled && backdrop.cornerRadius > 0 && cropRect == nil && !imageHasTransparentCorners(baseImage) {
+            let maxR = min(imageSize.width, imageSize.height) / 2
+            let r = min(backdrop.cornerRadius, maxR)
+            let imgClip = CGPath(
+                roundedRect: CGRect(origin: imageOrigin, size: imageSize),
+                cornerWidth: r,
+                cornerHeight: r,
+                transform: nil
+            )
+            contentCtx.addPath(imgClip)
+            contentCtx.clip()
+        }
         contentCtx.translateBy(x: imageOrigin.x, y: imageOrigin.y + imageSize.height)
         contentCtx.scaleBy(x: 1, y: -1)
         contentCtx.draw(baseImage, in: CGRect(origin: .zero, size: imageSize))
@@ -155,15 +220,22 @@ enum BackdropRenderer {
                 outCtx.fillEllipse(in: CGRect(x: barRect.minX + 14 + CGFloat(idx) * 20, y: dotY, width: 12, height: 12))
             }
             if !backdrop.windowChromeTitle.isEmpty {
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.alignment = .center
+                paragraph.lineBreakMode = .byTruncatingTail
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.75) : NSColor.black.withAlphaComponent(0.7)
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.86) : NSColor.black.withAlphaComponent(0.76),
+                    .paragraphStyle: paragraph
                 ]
                 let str = backdrop.windowChromeTitle as NSString
                 let sz = str.size(withAttributes: attrs)
+                let availX = barRect.minX + 76
+                let availW = max(20, barRect.width - 152)
+                let drawRect = CGRect(x: availX, y: barRect.midY - sz.height / 2, width: availW, height: sz.height)
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: outCtx, flipped: false)
-                str.draw(at: CGPoint(x: barRect.midX - sz.width / 2, y: barRect.midY - sz.height / 2), withAttributes: attrs)
+                str.draw(in: drawRect, withAttributes: attrs)
                 NSGraphicsContext.restoreGraphicsState()
             }
         }
@@ -336,9 +408,7 @@ enum BackdropRenderer {
     private static func drawArrow(_ ann: ZappAnnotation, in ctx: CGContext) {
         let p0 = ann.startPoint
         let p1 = ann.endPoint
-        let dist = hypot(p1.x - p0.x, p1.y - p0.y)
-        // Auto-slim long arrows while keeping short arrows bold
-        let effectiveWidth = dist > 220 ? max(2.2, ann.strokeWidth * 0.72) : ann.strokeWidth
+        let effectiveWidth = max(2.5, ann.strokeWidth)
 
         ctx.setStrokeColor(ann.strokeColor.cgColor)
         ctx.setFillColor(ann.strokeColor.cgColor)
@@ -390,7 +460,7 @@ enum BackdropRenderer {
         let len = max(0.001, hypot(direction.x, direction.y))
         let ux = direction.x / len
         let uy = direction.y / len
-        let headLen = max(12.0, width * 3.6)
+        let headLen = max(18.0, width * 3.3)
         let headHalfW = headLen * 0.45
 
         let base = CGPoint(x: tip.x - ux * headLen, y: tip.y - uy * headLen)
@@ -442,7 +512,7 @@ enum BackdropRenderer {
     private static func drawHighlighter(_ ann: ZappAnnotation, in ctx: CGContext) {
         guard let first = ann.points.first else { return }
         ctx.setStrokeColor(ann.strokeColor.nsColor.withAlphaComponent(0.36).cgColor)
-        ctx.setLineWidth(max(14, ann.strokeWidth * 3.8))
+        ctx.setLineWidth(max(22, ann.strokeWidth * 3.6))
         ctx.setLineCap(ann.highlighterCap == .round ? .round : .square)
         ctx.setLineJoin(.round)
         ctx.move(to: first)
@@ -537,7 +607,7 @@ enum BackdropRenderer {
             }
         }
         ctx.setStrokeColor(ann.strokeColor.cgColor)
-        ctx.setLineWidth(3.0)
+        ctx.setLineWidth(max(3.5, ann.strokeWidth * 0.6))
         ctx.strokeEllipse(in: r)
     }
 
@@ -546,7 +616,7 @@ enum BackdropRenderer {
         let p1 = ann.endPoint
         let dist = Int(round(hypot(p1.x - p0.x, p1.y - p0.y)))
         ctx.setStrokeColor(ann.strokeColor.cgColor)
-        ctx.setLineWidth(1.5)
+        ctx.setLineWidth(2.5)
         ctx.move(to: p0)
         ctx.addLine(to: p1)
         ctx.strokePath()
@@ -555,8 +625,8 @@ enum BackdropRenderer {
         let dx = p1.x - p0.x
         let dy = p1.y - p0.y
         let len = max(1, hypot(dx, dy))
-        let nx = -dy / len * 5
-        let ny = dx / len * 5
+        let nx = -dy / len * 6
+        let ny = dx / len * 6
         ctx.move(to: CGPoint(x: p0.x - nx, y: p0.y - ny))
         ctx.addLine(to: CGPoint(x: p0.x + nx, y: p0.y + ny))
         ctx.move(to: CGPoint(x: p1.x - nx, y: p1.y - ny))
@@ -565,35 +635,35 @@ enum BackdropRenderer {
 
         let badge = "\(dist)px" as NSString
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .bold),
+            .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .bold),
             .foregroundColor: NSColor.white
         ]
         let sz = badge.size(withAttributes: attrs)
         let mid = CGPoint(x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2)
-        let pill = CGRect(x: mid.x - sz.width / 2 - 5, y: mid.y - sz.height / 2 - 2, width: sz.width + 10, height: sz.height + 4)
+        let pill = CGRect(x: mid.x - sz.width / 2 - 7, y: mid.y - sz.height / 2 - 3, width: sz.width + 14, height: sz.height + 6)
         ctx.setFillColor(ann.strokeColor.cgColor)
-        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 4, cornerHeight: 4, transform: nil))
+        ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 5, cornerHeight: 5, transform: nil))
         ctx.fillPath()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        badge.draw(at: CGPoint(x: pill.minX + 5, y: pill.minY + 2), withAttributes: attrs)
+        badge.draw(at: CGPoint(x: pill.minX + 7, y: pill.minY + 3), withAttributes: attrs)
         NSGraphicsContext.restoreGraphicsState()
     }
 
     private static func drawCalloutBubble(_ ann: ZappAnnotation, in ctx: CGContext) {
-        let r = ann.rect.width > 20 ? ann.rect : CGRect(x: ann.rect.minX, y: ann.rect.minY, width: 170, height: 54)
+        let r = ann.rect.width > 20 ? ann.rect : CGRect(x: ann.rect.minX, y: ann.rect.minY, width: 280, height: 86)
         let bg = ann.fillColor.a > 0.08 ? ann.fillColor.nsColor : NSColor(srgbRed: 0.12, green: 0.13, blue: 0.17, alpha: 0.94)
         let border = ann.strokeColor.nsColor
 
-        let tailTip = ann.tailTarget ?? CGPoint(x: r.minX + 26, y: r.maxY + 22)
-        let clampedBaseX = max(r.minX + 18, min(r.maxX - 18, tailTip.x))
+        let tailTip = ann.tailTarget ?? CGPoint(x: r.minX + 36, y: r.maxY + 32)
+        let clampedBaseX = max(r.minX + 20, min(r.maxX - 20, tailTip.x))
         let baseY = tailTip.y >= r.midY ? r.maxY : r.minY
 
         ctx.setFillColor(bg.cgColor)
         ctx.setStrokeColor(border.cgColor)
-        ctx.setLineWidth(max(1.5, min(4.0, ann.strokeWidth * 0.55)))
+        ctx.setLineWidth(max(2.5, min(6.0, ann.strokeWidth * 0.5)))
 
-        let bubblePath = CGPath(roundedRect: r, cornerWidth: 12, cornerHeight: 12, transform: nil)
+        let bubblePath = CGPath(roundedRect: r, cornerWidth: 14, cornerHeight: 14, transform: nil)
         ctx.addPath(bubblePath)
         ctx.fillPath()
         ctx.addPath(bubblePath)
@@ -601,17 +671,17 @@ enum BackdropRenderer {
 
         let tail = CGMutablePath()
         tail.move(to: tailTip)
-        tail.addLine(to: CGPoint(x: clampedBaseX - 9, y: baseY))
-        tail.addLine(to: CGPoint(x: clampedBaseX + 9, y: baseY))
+        tail.addLine(to: CGPoint(x: clampedBaseX - 11, y: baseY))
+        tail.addLine(to: CGPoint(x: clampedBaseX + 11, y: baseY))
         tail.closeSubpath()
         ctx.addPath(tail)
         ctx.fillPath()
-        ctx.move(to: CGPoint(x: clampedBaseX - 9, y: baseY))
+        ctx.move(to: CGPoint(x: clampedBaseX - 11, y: baseY))
         ctx.addLine(to: tailTip)
-        ctx.addLine(to: CGPoint(x: clampedBaseX + 9, y: baseY))
+        ctx.addLine(to: CGPoint(x: clampedBaseX + 11, y: baseY))
         ctx.strokePath()
 
-        let font = NSFont.systemFont(ofSize: max(13, ann.fontSize * 0.85), weight: .semibold)
+        let font = NSFont.systemFont(ofSize: max(18, ann.fontSize * 0.9), weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.white
@@ -619,7 +689,7 @@ enum BackdropRenderer {
         let txt = ann.text.isEmpty ? "Note" : ann.text
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        (txt as NSString).draw(in: r.insetBy(dx: 12, dy: 8), withAttributes: attrs)
+        (txt as NSString).draw(in: r.insetBy(dx: 16, dy: 12), withAttributes: attrs)
         NSGraphicsContext.restoreGraphicsState()
     }
 
