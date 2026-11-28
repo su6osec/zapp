@@ -83,7 +83,8 @@ Mac users shouldn't have to pay monthly subscriptions or install five separate h
 
 1. Download **`Zapp.dmg`** or **`Zapp.zip`** from the [Latest GitHub Release](https://github.com/su6osec/zapp/releases/latest).
 2. Drag **Zapp.app** to `/Applications` and launch it.
-3. Complete the quick one-time Setup Guide to grant Screen Recording and Accessibility access (plus optional Camera/Microphone for Face Cam & voice recording).
+3. **First Launch (Gatekeeper Notice):** Because this open-source build is not signed with a paid Apple Developer ID or notarized by Apple, macOS will show *“Apple could not verify ‘Zapp’ is free of malware”* on first launch. Click **Done**, then go to **System Settings → Privacy & Security**, scroll down to **Security**, and click **Open Anyway**.
+4. Complete the quick one-time Setup Guide to grant Screen Recording and Accessibility access (plus optional Camera/Microphone for Face Cam & voice recording).
 
 ---
 
