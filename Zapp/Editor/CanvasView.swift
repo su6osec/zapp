@@ -145,6 +145,7 @@ final class CanvasView: NSView {
             self.stepCounterNext = maxStep + 1
         } else {
             self.backdrop.cornerRadius = AppSettings.shared.screenshotCornerRadius
+            self.backdrop.shadowRadius = AppSettings.shared.screenshotShadowRadius
         }
 
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
@@ -252,27 +253,31 @@ final class CanvasView: NSView {
     }
 
     private func effectiveContentOrigin() -> CGPoint {
+        let chromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
         let padOffset = backdrop.enabled ? backdrop.padding * zoomScale : 0
         let totalW = canvasSize.width * zoomScale + padOffset * 2
-        let totalH = canvasSize.height * zoomScale + padOffset * 2
+        let totalH = (canvasSize.height + chromeH) * zoomScale + padOffset * 2
         let cx = (bounds.width - totalW) / 2 + panOffset.x + padOffset
-        let cy = (bounds.height - totalH) / 2 + panOffset.y + padOffset
+        let cy = (bounds.height - totalH) / 2 + panOffset.y + padOffset + chromeH * zoomScale
         return CGPoint(x: cx, y: cy)
     }
 
     private func fitScaleForWindow() -> CGFloat {
-        let pad = backdrop.enabled ? backdrop.padding * 2 : 0
+        let chromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
+        let shadowPad: CGFloat = (!backdrop.enabled && backdrop.shadowRadius > 0) ? backdrop.shadowRadius * 1.4 : 0
+        let pad = backdrop.enabled ? backdrop.padding * 2 : shadowPad
         let availW = max(100, bounds.width - 48)
         let availH = max(100, bounds.height - 48)
         let sx = availW / max(1, canvasSize.width + pad)
-        let sy = availH / max(1, canvasSize.height + pad)
+        let sy = availH / max(1, canvasSize.height + chromeH + pad)
         return max(0.05, min(8.0, min(sx, sy)))
     }
 
     private func clampPanOffset() {
+        let chromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
         let pad = backdrop.enabled ? backdrop.padding * 2 : 0
         let contentW = (canvasSize.width + pad) * zoomScale
-        let contentH = (canvasSize.height + pad) * zoomScale
+        let contentH = (canvasSize.height + chromeH + pad) * zoomScale
         if contentW <= bounds.width && contentH <= bounds.height {
             panOffset = .zero
             return
@@ -1313,7 +1318,7 @@ final class CanvasView: NSView {
         case .highlighter:
             return ZappAnnotation(kind: .highlighter, points: [pt], strokeColor: strokeCol, strokeWidth: strokeWidth, highlighterCap: highlighterCap)
         case .spotlight:
-            return ZappAnnotation(kind: .spotlight, rect: CGRect(origin: pt, size: .zero), spotlightDimLevel: spotlightDimLevel)
+            return ZappAnnotation(kind: .spotlight, rect: CGRect(origin: pt, size: .zero), cornerRadius: 14, spotlightDimLevel: spotlightDimLevel)
         case .magnifier:
             return ZappAnnotation(kind: .magnifier, rect: CGRect(origin: pt, size: .zero), strokeColor: strokeCol, magnification: 2.2)
         case .pixelate:
@@ -1331,19 +1336,44 @@ final class CanvasView: NSView {
         guard var draft = draftAnnotation else { return }
         switch draft.kind {
         case .arrow:
+            var snappedPt = pt
+            if flags.contains(.shift) {
+                let dx = pt.x - dragStartDocPt.x
+                let dy = pt.y - dragStartDocPt.y
+                let dist = hypot(dx, dy)
+                if dist > 2 {
+                    let angle = atan2(dy, dx)
+                    let snappedAngle = round(angle / (.pi / 4)) * (.pi / 4)
+                    snappedPt = CGPoint(
+                        x: dragStartDocPt.x + cos(snappedAngle) * dist,
+                        y: dragStartDocPt.y + sin(snappedAngle) * dist
+                    )
+                }
+            }
             if flags.contains(.command) {
-                draft.startPoint = pt
+                draft.startPoint = snappedPt
                 draft.endPoint = dragStartDocPt
             } else {
                 draft.startPoint = dragStartDocPt
-                draft.endPoint = pt
+                draft.endPoint = snappedPt
             }
             if draft.arrowStyle == .curved {
                 let midX = (draft.startPoint.x + draft.endPoint.x) / 2
                 let midY = (draft.startPoint.y + draft.endPoint.y) / 2
                 draft.controlPoint = CGPoint(x: midX, y: midY - 36)
             }
-        case .pen, .highlighter:
+        case .highlighter:
+            if flags.contains(.shift) {
+                let dx = abs(pt.x - dragStartDocPt.x)
+                let dy = abs(pt.y - dragStartDocPt.y)
+                let straightPt = dx >= dy
+                    ? CGPoint(x: pt.x, y: dragStartDocPt.y)
+                    : CGPoint(x: dragStartDocPt.x, y: pt.y)
+                draft.points = [dragStartDocPt, straightPt]
+            } else if let last = draft.points.last, hypot(pt.x - last.x, pt.y - last.y) >= 1.5 {
+                draft.points.append(pt)
+            }
+        case .pen:
             if let last = draft.points.last, hypot(pt.x - last.x, pt.y - last.y) >= 1.5 {
                 draft.points.append(pt)
             }
@@ -1770,11 +1800,17 @@ final class CanvasView: NSView {
         let origin = effectiveContentOrigin()
 
         // Optional Backdrop & Window Chrome preview
-        let chromeH: CGFloat = backdrop.showWindowChrome ? 32 * zoomScale : 0
+        let rawChromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
+        let chromeH = rawChromeH * zoomScale
+        let fullCardRect = CGRect(
+            x: origin.x,
+            y: origin.y - chromeH,
+            width: canvasSize.width * zoomScale,
+            height: canvasSize.height * zoomScale + chromeH
+        )
         if backdrop.enabled {
             let pad = backdrop.padding * zoomScale
-            let cardRect = CGRect(x: origin.x, y: origin.y - chromeH, width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale + chromeH)
-            var bgRect = cardRect.insetBy(dx: -pad, dy: -pad)
+            var bgRect = fullCardRect.insetBy(dx: -pad, dy: -pad)
             if let ratio = backdrop.aspectRatio.numericRatio {
                 let cur = bgRect.width / max(1, bgRect.height)
                 if cur < ratio {
@@ -1794,57 +1830,73 @@ final class CanvasView: NSView {
             }
         }
 
-        // Card container shadow when backdrop/chrome is active; keep transparent margins clean when disabled
-        if backdrop.enabled {
-            let fullCardRect = CGRect(x: origin.x, y: origin.y - chromeH, width: canvasSize.width * zoomScale, height: canvasSize.height * zoomScale + chromeH)
-            let corner = backdrop.cornerRadius * zoomScale
-            let cardPath = CGPath(roundedRect: fullCardRect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        let maxViewR = min(fullCardRect.width, fullCardRect.height) / 2
+        let cardCornerView = min(max(0, backdrop.cornerRadius * zoomScale), maxViewR)
+        let cardPathView = CGPath(roundedRect: fullCardRect, cornerWidth: cardCornerView, cornerHeight: cardCornerView, transform: nil)
+
+        // Draw smooth outer drop shadow when shadowRadius > 0 (unless image already carries its own transparent window shadow)
+        if backdrop.shadowRadius > 0 && (!baseImageHasTransparentCorners || backdrop.enabled || backdrop.showWindowChrome) {
             ctx.saveGState()
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -backdrop.shadowRadius * 0.35 * zoomScale),
                 blur: backdrop.shadowRadius * zoomScale,
                 color: NSColor.black.withAlphaComponent(backdrop.shadowOpacity).cgColor
             )
-            ctx.addPath(cardPath)
-            ctx.setFillColor(NSColor(calibratedWhite: 0.22, alpha: 1.0).cgColor)
+            ctx.addPath(cardPathView)
+            ctx.setFillColor(NSColor.black.cgColor)
             ctx.fillPath()
             ctx.restoreGState()
         }
 
         if backdrop.showWindowChrome {
             let barRect = CGRect(x: origin.x, y: origin.y - chromeH, width: canvasSize.width * zoomScale, height: chromeH)
+            ctx.saveGState()
+            ctx.addPath(cardPathView)
+            ctx.clip()
+
             let barBG = backdrop.windowChromeDark
                 ? NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0)
                 : NSColor(srgbRed: 0.93, green: 0.94, blue: 0.96, alpha: 1.0)
             ctx.setFillColor(barBG.cgColor)
             ctx.fill(barRect)
-            let dotR = 6 * zoomScale
+
+            // Crisp hairline divider along bottom edge of titlebar
+            ctx.setFillColor(
+                backdrop.windowChromeDark
+                    ? NSColor.white.withAlphaComponent(0.10).cgColor
+                    : NSColor.black.withAlphaComponent(0.08).cgColor
+            )
+            ctx.fill(CGRect(x: barRect.minX, y: barRect.maxY - max(1, zoomScale), width: barRect.width, height: max(1, zoomScale)))
+
+            let dotD = max(5, min(18 * zoomScale, chromeH * 0.27))
+            let dotGap = dotD * 1.55
+            let leftPad = max(10 * zoomScale, chromeH * 0.34)
             let dotColors: [NSColor] = [.systemRed, .systemYellow, .systemGreen]
             for (idx, c) in dotColors.enumerated() {
                 ctx.setFillColor(c.cgColor)
                 ctx.fillEllipse(in: CGRect(
-                    x: barRect.minX + (14 + CGFloat(idx) * 20) * zoomScale,
-                    y: barRect.midY - dotR,
-                    width: dotR * 2,
-                    height: dotR * 2
+                    x: barRect.minX + leftPad + CGFloat(idx) * dotGap,
+                    y: barRect.midY - dotD / 2,
+                    width: dotD,
+                    height: dotD
                 ))
             }
             if !backdrop.windowChromeTitle.isEmpty {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
                 paragraph.lineBreakMode = .byTruncatingTail
-                let titleFont = NSFont.systemFont(ofSize: max(10, 13 * zoomScale), weight: .semibold)
+                let titleFont = NSFont.systemFont(ofSize: max(9, chromeH * 0.30), weight: .semibold)
                 let attrs: [NSAttributedString.Key: Any] = [
                     .font: titleFont,
-                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.86) : NSColor.black.withAlphaComponent(0.76),
+                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.78),
                     .paragraphStyle: paragraph
                 ]
                 let str = backdrop.windowChromeTitle as NSString
                 let sz = str.size(withAttributes: attrs)
-                let leftPad = 76 * zoomScale
-                let availW = max(20, barRect.width - leftPad * 2)
+                let textClearX = leftPad + dotGap * 3 + 10 * zoomScale
+                let availW = max(20, barRect.width - textClearX * 2)
                 let drawRect = CGRect(
-                    x: barRect.minX + leftPad,
+                    x: barRect.minX + textClearX,
                     y: barRect.midY - sz.height / 2,
                     width: availW,
                     height: sz.height
@@ -1854,6 +1906,7 @@ final class CanvasView: NSView {
                 str.draw(in: drawRect, withAttributes: attrs)
                 NSGraphicsContext.restoreGraphicsState()
             }
+            ctx.restoreGState()
         }
 
         // Document coordinate transform
@@ -1862,26 +1915,19 @@ final class CanvasView: NSView {
         ctx.scaleBy(x: zoomScale, y: zoomScale)
         ctx.interpolationQuality = zoomScale >= 2.0 ? .none : .high
 
-        // Draw base image (clipped to rounded corners if backdrop enabled OR rounded screenshot borders set)
+        // Draw base image clipped uniformly to the unified card:
+        // - If macOS Window Chrome is on, top stays sharp/flush against chrome bar and ONLY bottom corners round
+        // - Otherwise all 4 corners round equally unless image already has transparent outer margins
         ctx.saveGState()
-        if backdrop.enabled {
-            let cardPath = CGPath(
-                roundedRect: CGRect(origin: .zero, size: canvasSize),
-                cornerWidth: backdrop.cornerRadius,
-                cornerHeight: backdrop.cornerRadius,
-                transform: nil
-            )
-            ctx.addPath(cardPath)
+        if backdrop.showWindowChrome {
+            let unifiedDocRect = CGRect(x: 0, y: -rawChromeH, width: canvasSize.width, height: canvasSize.height + rawChromeH)
+            let r = min(max(0, backdrop.cornerRadius), min(unifiedDocRect.width, unifiedDocRect.height) / 2)
+            ctx.addPath(CGPath(roundedRect: unifiedDocRect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.clip()
-        } else if backdrop.cornerRadius > 0 && !baseImageHasTransparentCorners {
-            let r = min(backdrop.cornerRadius, min(imageSize.width, imageSize.height) / 2)
-            let imgPath = CGPath(
-                roundedRect: CGRect(origin: imageOrigin, size: imageSize),
-                cornerWidth: r,
-                cornerHeight: r,
-                transform: nil
-            )
-            ctx.addPath(imgPath)
+        } else if backdrop.enabled || (backdrop.cornerRadius > 0 && !baseImageHasTransparentCorners) {
+            let targetClipRect = backdrop.enabled ? CGRect(origin: .zero, size: canvasSize) : CGRect(origin: imageOrigin, size: imageSize)
+            let r = min(max(0, backdrop.cornerRadius), min(targetClipRect.width, targetClipRect.height) / 2)
+            ctx.addPath(CGPath(roundedRect: targetClipRect, cornerWidth: r, cornerHeight: r, transform: nil))
             ctx.clip()
         }
         ctx.translateBy(x: imageOrigin.x, y: imageOrigin.y + imageSize.height)

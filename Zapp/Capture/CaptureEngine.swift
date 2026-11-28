@@ -349,7 +349,11 @@ final class CaptureEngine {
             case .copy:
                 AppSettings.shared.lastAreaRect = localRect
                 if let cropped = frozen.cropping(to: pixelCrop) {
-                    let output = BackdropRenderer.roundedImageIfNeeded(cropped, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cropped,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     PersistentHistoryStore.shared.recordCapture(cgImage: output, sourceAppName: appName)
                     ExportManager.copyToClipboard(cgImage: output)
                     NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
@@ -358,7 +362,11 @@ final class CaptureEngine {
             case .save:
                 AppSettings.shared.lastAreaRect = localRect
                 if let cropped = frozen.cropping(to: pixelCrop) {
-                    let output = BackdropRenderer.roundedImageIfNeeded(cropped, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cropped,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     PersistentHistoryStore.shared.recordCapture(cgImage: output, sourceAppName: appName)
                     if let url = try? ExportManager.saveToDefaultFolder(cgImage: output, sourceAppName: appName) {
                         NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
@@ -368,7 +376,11 @@ final class CaptureEngine {
             case .pin:
                 AppSettings.shared.lastAreaRect = localRect
                 if let cropped = frozen.cropping(to: pixelCrop) {
-                    let output = BackdropRenderer.roundedImageIfNeeded(cropped, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cropped,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     PersistentHistoryStore.shared.recordCapture(cgImage: output, sourceAppName: appName)
                     PinnedWindowController(cgImage: output).show()
                 }
@@ -527,14 +539,22 @@ final class CaptureEngine {
                 },
                 onCopy: { [weak self] in
                     self?.previewPanel = nil
-                    let output = BackdropRenderer.roundedImageIfNeeded(cgImage, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cgImage,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     ExportManager.copyToClipboard(cgImage: output)
                     NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
                     ToastHUD.shared.show(message: "Copied to Clipboard")
                 },
                 onSave: { [weak self] in
                     self?.previewPanel = nil
-                    let output = BackdropRenderer.roundedImageIfNeeded(cgImage, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cgImage,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     if let url = try? ExportManager.saveToDefaultFolder(cgImage: output, sourceAppName: sourceAppName) {
                         NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
                         ToastHUD.shared.show(message: "Saved", subtitle: url.lastPathComponent)
@@ -542,12 +562,20 @@ final class CaptureEngine {
                 },
                 onSaveAs: { [weak self] in
                     self?.previewPanel = nil
-                    let output = BackdropRenderer.roundedImageIfNeeded(cgImage, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cgImage,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     ExportManager.saveWithPanel(cgImage: output, sourceAppName: sourceAppName, parentWindow: nil)
                 },
                 onPin: { [weak self] in
                     self?.previewPanel = nil
-                    let output = BackdropRenderer.roundedImageIfNeeded(cgImage, cornerRadius: AppSettings.shared.screenshotCornerRadius)
+                    let output = BackdropRenderer.roundedImageIfNeeded(
+                        cgImage,
+                        cornerRadius: AppSettings.shared.screenshotCornerRadius,
+                        shadowRadius: AppSettings.shared.screenshotShadowRadius
+                    )
                     let pin = PinnedWindowController(cgImage: output)
                     pin.show()
                 },

@@ -39,28 +39,45 @@ enum BackdropRenderer {
         return false
     }
 
-    /// Applies rounded corners with transparent outside pixels when `cornerRadius > 0`
+    /// Applies rounded corners + transparent drop shadow when enabled
     /// and the image doesn't already carry transparent outer margins.
-    static func roundedImageIfNeeded(_ cgImage: CGImage, cornerRadius: CGFloat) -> CGImage {
-        guard cornerRadius > 0, !imageHasTransparentCorners(cgImage) else { return cgImage }
+    static func roundedImageIfNeeded(_ cgImage: CGImage, cornerRadius: CGFloat, shadowRadius: CGFloat = 0) -> CGImage {
+        let transparentOuter = imageHasTransparentCorners(cgImage)
+        guard !transparentOuter, (cornerRadius > 0 || shadowRadius > 0) else { return cgImage }
         let w = cgImage.width
         let h = cgImage.height
+        let pad = shadowRadius > 0 ? Int(ceil(shadowRadius * 1.45)) : 0
+        let outW = w + pad * 2
+        let outH = h + pad * 2
         guard w > 1, h > 1,
               let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
                 data: nil,
-                width: w,
-                height: h,
+                width: outW,
+                height: outH,
                 bitsPerComponent: 8,
-                bytesPerRow: w * 4,
+                bytesPerRow: outW * 4,
                 space: cs,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ) else { return cgImage }
-        let r = min(cornerRadius, min(CGFloat(w), CGFloat(h)) / 2)
-        let path = CGPath(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil)
+        let cardRect = CGRect(x: pad, y: pad, width: w, height: h)
+        let r = min(max(0, cornerRadius), min(CGFloat(w), CGFloat(h)) / 2)
+        let path = CGPath(roundedRect: cardRect, cornerWidth: r, cornerHeight: r, transform: nil)
+        if shadowRadius > 0 {
+            ctx.saveGState()
+            ctx.setShadow(
+                offset: CGSize(width: 0, height: -shadowRadius * 0.35),
+                blur: shadowRadius,
+                color: NSColor.black.withAlphaComponent(0.38).cgColor
+            )
+            ctx.addPath(path)
+            ctx.setFillColor(NSColor.black.cgColor)
+            ctx.fillPath()
+            ctx.restoreGState()
+        }
         ctx.addPath(path)
         ctx.clip()
-        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(cgImage, in: cardRect)
         return ctx.makeImage() ?? cgImage
     }
 
@@ -93,20 +110,8 @@ enum BackdropRenderer {
         contentCtx.translateBy(x: -targetRect.origin.x, y: CGFloat(contentH) + targetRect.origin.y)
         contentCtx.scaleBy(x: 1, y: -1)
 
-        // Draw base image (clipped to rounded corners when enabled via backdrop.cornerRadius on solid screenshots)
+        // Draw base image unclipped inside contentCtx (unified outer corner clipping happens in outCtx)
         contentCtx.saveGState()
-        if !backdrop.enabled && backdrop.cornerRadius > 0 && cropRect == nil && !imageHasTransparentCorners(baseImage) {
-            let maxR = min(imageSize.width, imageSize.height) / 2
-            let r = min(backdrop.cornerRadius, maxR)
-            let imgClip = CGPath(
-                roundedRect: CGRect(origin: imageOrigin, size: imageSize),
-                cornerWidth: r,
-                cornerHeight: r,
-                transform: nil
-            )
-            contentCtx.addPath(imgClip)
-            contentCtx.clip()
-        }
         contentCtx.translateBy(x: imageOrigin.x, y: imageOrigin.y + imageSize.height)
         contentCtx.scaleBy(x: 1, y: -1)
         contentCtx.draw(baseImage, in: CGRect(origin: .zero, size: imageSize))
@@ -119,12 +124,18 @@ enum BackdropRenderer {
         }
 
         guard let contentCG = contentCtx.makeImage() else { return nil }
+        guard cropRect == nil else { return contentCG }
 
-        guard backdrop.enabled || backdrop.showWindowChrome else { return contentCG }
+        let transparentBase = imageHasTransparentCorners(baseImage)
+        let needsOuterCard = backdrop.enabled || backdrop.showWindowChrome || (!transparentBase && (backdrop.cornerRadius > 0 || backdrop.shadowRadius > 0))
+        guard needsOuterCard else { return contentCG }
 
-        let chromeH: CGFloat = backdrop.showWindowChrome ? 32 : 0
+        let chromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
         let cardContentH = CGFloat(contentH) + chromeH
-        let pad = backdrop.enabled ? backdrop.padding : 0
+        let shadowPad = (!backdrop.enabled && backdrop.shadowRadius > 0 && (!transparentBase || backdrop.showWindowChrome))
+            ? ceil(backdrop.shadowRadius * 1.45)
+            : 0
+        let pad = backdrop.enabled ? backdrop.padding : shadowPad
         var finalW = contentW + Int(pad * 2)
         var finalH = Int(ceil(cardContentH)) + Int(pad * 2)
 
@@ -171,7 +182,8 @@ enum BackdropRenderer {
         let cardX = floor((CGFloat(finalW) - CGFloat(contentW)) / 2)
         let cardY = floor((CGFloat(finalH) - cardContentH) / 2)
         let cardRect = CGRect(x: cardX, y: cardY, width: CGFloat(contentW), height: cardContentH)
-        let cornerR = backdrop.enabled ? backdrop.cornerRadius : (backdrop.showWindowChrome ? 10 : 0)
+        let maxR = min(cardRect.width, cardRect.height) / 2
+        let cornerR = min(max(0, backdrop.cornerRadius), maxR)
 
         let cardPath = CGPath(
             roundedRect: cardRect,
@@ -180,7 +192,7 @@ enum BackdropRenderer {
             transform: nil
         )
 
-        if backdrop.enabled {
+        if backdrop.shadowRadius > 0 && (!transparentBase || backdrop.enabled || backdrop.showWindowChrome) {
             outCtx.saveGState()
             outCtx.setShadow(
                 offset: CGSize(width: 0, height: -backdrop.shadowRadius * 0.35),
@@ -193,6 +205,7 @@ enum BackdropRenderer {
             outCtx.restoreGState()
         }
 
+        // Single unified outer clip rounds Chrome top corners & screenshot bottom corners cleanly (zero double top corners)
         outCtx.saveGState()
         outCtx.addPath(cardPath)
         outCtx.clip()
@@ -209,7 +222,18 @@ enum BackdropRenderer {
             outCtx.setFillColor(barBG.cgColor)
             outCtx.fill(barRect)
 
-            let dotY = barRect.midY - 6
+            // Crisp hairline between chrome bar and screenshot
+            outCtx.setFillColor(
+                backdrop.windowChromeDark
+                    ? NSColor.white.withAlphaComponent(0.10).cgColor
+                    : NSColor.black.withAlphaComponent(0.08).cgColor
+            )
+            outCtx.fill(CGRect(x: barRect.minX, y: barRect.minY, width: barRect.width, height: 1))
+
+            let dotD = max(9, min(18, chromeH * 0.27))
+            let dotGap = dotD * 1.55
+            let leftPad = max(14, chromeH * 0.34)
+            let dotY = barRect.midY - dotD / 2
             let dotColors: [NSColor] = [
                 NSColor(srgbRed: 1.0, green: 0.37, blue: 0.34, alpha: 1.0),
                 NSColor(srgbRed: 1.0, green: 0.74, blue: 0.18, alpha: 1.0),
@@ -217,22 +241,23 @@ enum BackdropRenderer {
             ]
             for (idx, c) in dotColors.enumerated() {
                 outCtx.setFillColor(c.cgColor)
-                outCtx.fillEllipse(in: CGRect(x: barRect.minX + 14 + CGFloat(idx) * 20, y: dotY, width: 12, height: 12))
+                outCtx.fillEllipse(in: CGRect(x: barRect.minX + leftPad + CGFloat(idx) * dotGap, y: dotY, width: dotD, height: dotD))
             }
             if !backdrop.windowChromeTitle.isEmpty {
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
                 paragraph.lineBreakMode = .byTruncatingTail
+                let titleFont = NSFont.systemFont(ofSize: max(11, chromeH * 0.30), weight: .semibold)
                 let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.86) : NSColor.black.withAlphaComponent(0.76),
+                    .font: titleFont,
+                    .foregroundColor: backdrop.windowChromeDark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.78),
                     .paragraphStyle: paragraph
                 ]
                 let str = backdrop.windowChromeTitle as NSString
                 let sz = str.size(withAttributes: attrs)
-                let availX = barRect.minX + 76
-                let availW = max(20, barRect.width - 152)
-                let drawRect = CGRect(x: availX, y: barRect.midY - sz.height / 2, width: availW, height: sz.height)
+                let textClearX = leftPad + dotGap * 3 + 12
+                let availW = max(20, barRect.width - textClearX * 2)
+                let drawRect = CGRect(x: barRect.minX + textClearX, y: barRect.midY - sz.height / 2, width: availW, height: sz.height)
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: outCtx, flipped: false)
                 str.draw(in: drawRect, withAttributes: attrs)
@@ -573,10 +598,17 @@ enum BackdropRenderer {
 
         let fontName = ann.isRough ? "Bradley Hand" : NSFont.systemFont(ofSize: ann.fontSize, weight: .semibold).fontName
         let font = NSFont(name: fontName, size: ann.fontSize) ?? NSFont.systemFont(ofSize: ann.fontSize, weight: .semibold)
-        let attrs: [NSAttributedString.Key: Any] = [
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: ann.strokeColor.nsColor
         ]
+        if ann.fillColor.a <= 0.01 {
+            let shadow = NSShadow()
+            shadow.shadowOffset = CGSize(width: 0, height: -1.5)
+            shadow.shadowBlurRadius = 4
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
+            attrs[.shadow] = shadow
+        }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
         (ann.text as NSString).draw(in: r.insetBy(dx: 4, dy: 2), withAttributes: attrs)

@@ -358,6 +358,9 @@ final class AppSettings: ObservableObject {
     @Published var screenshotCornerRadius: CGFloat {
         didSet { defaults.set(Double(screenshotCornerRadius), forKey: "screenshotCornerRadius") }
     }
+    @Published var screenshotShadowRadius: CGFloat {
+        didSet { defaults.set(Double(screenshotShadowRadius), forKey: "screenshotShadowRadius") }
+    }
     @Published var windowSolidColorHex: String {
         didSet { defaults.set(windowSolidColorHex, forKey: "windowSolidColorHex") }
     }
@@ -486,7 +489,8 @@ final class AppSettings: ObservableObject {
         escBehavior = EscBehavior(rawValue: defaults.string(forKey: "escBehavior") ?? "") ?? .close
         quitChoice = QuitConfirmationChoice(rawValue: defaults.string(forKey: "quitChoice") ?? "") ?? .ask
         windowCaptureMode = WindowCaptureBackdropMode(rawValue: defaults.string(forKey: "windowCaptureMode") ?? "") ?? .transparentShadow
-        screenshotCornerRadius = (defaults.object(forKey: "screenshotCornerRadius") as? Double).map { CGFloat($0) } ?? 16.0
+        screenshotCornerRadius = (defaults.object(forKey: "screenshotCornerRadius") as? Double).map { CGFloat($0) } ?? 24.0
+        screenshotShadowRadius = (defaults.object(forKey: "screenshotShadowRadius") as? Double).map { CGFloat($0) } ?? 28.0
         windowSolidColorHex = defaults.string(forKey: "windowSolidColorHex") ?? "#1E293B"
         reverseScrollDirection = defaults.bool(forKey: "reverseScrollDirection")
         filenameTemplate = defaults.string(forKey: "filenameTemplate") ?? "Zapp {date} at {time}"

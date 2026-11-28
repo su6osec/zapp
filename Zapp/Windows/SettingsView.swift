@@ -240,7 +240,7 @@ struct SettingsView: View {
 
     private var captureTab: some View {
         Form {
-            Section("Screenshot Borders") {
+            Section("Screenshot Borders & Shadow") {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text("Rounded Corners")
@@ -248,14 +248,32 @@ struct SettingsView: View {
                         Slider(value: Binding(
                             get: { Double(settings.screenshotCornerRadius) },
                             set: { settings.screenshotCornerRadius = CGFloat($0) }
-                        ), in: 0...48, step: 2)
+                        ), in: 0...64, step: 2)
                         .frame(width: 180)
                         Text(settings.screenshotCornerRadius <= 0 ? "Off" : "\(Int(settings.screenshotCornerRadius)) px")
                             .monospacedDigit()
                             .foregroundColor(.secondary)
                             .frame(width: 48, alignment: .trailing)
                     }
-                    settingCaption("Automatically apply rounded corners with transparent edges to screenshots you take (0 turns rounding off).")
+                    settingCaption("Round corners equally on all four sides with transparent edges (0 turns rounding off).")
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Drop Shadow")
+                        Spacer()
+                        Slider(value: Binding(
+                            get: { Double(settings.screenshotShadowRadius) },
+                            set: { settings.screenshotShadowRadius = CGFloat($0) }
+                        ), in: 0...60, step: 2)
+                        .frame(width: 180)
+                        Text(settings.screenshotShadowRadius <= 0 ? "Off" : "\(Int(settings.screenshotShadowRadius)) px")
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                    settingCaption("Soft ambient shadow rendered cleanly behind rounded screenshots.")
                 }
                 .padding(.vertical, 2)
             }

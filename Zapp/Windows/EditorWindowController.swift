@@ -57,7 +57,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 1130, height: 520)
+        window.minSize = NSSize(width: 920, height: 480)
         window.backgroundColor = NSColor(calibratedWhite: 0.14, alpha: 1.0)
 
         super.init(window: window)
@@ -799,7 +799,7 @@ private struct BackdropPopoverView: View {
             }
             HStack {
                 Text("Corners").frame(width: 72, alignment: .leading)
-                Slider(value: $config.cornerRadius, in: 0...48, step: 2)
+                Slider(value: $config.cornerRadius, in: 0...64, step: 2)
                     .onChange(of: config) { _, val in onChange(val) }
                 Text(config.cornerRadius <= 0 ? "Off" : "\(Int(config.cornerRadius))px")
                     .font(.caption)
@@ -808,20 +808,26 @@ private struct BackdropPopoverView: View {
                     .frame(width: 34, alignment: .trailing)
             }
             HStack {
-                Text("Applies to screenshots even without backdrop.")
+                Text("Shadow").frame(width: 72, alignment: .leading)
+                Slider(value: $config.shadowRadius, in: 0...60, step: 2)
+                    .onChange(of: config) { _, val in onChange(val) }
+                Text(config.shadowRadius <= 0 ? "Off" : "\(Int(config.shadowRadius))px")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 34, alignment: .trailing)
+            }
+            HStack {
+                Text("Applies with or without gradient backdrop.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("Set Default") {
                     AppSettings.shared.screenshotCornerRadius = config.cornerRadius
+                    AppSettings.shared.screenshotShadowRadius = config.shadowRadius
                 }
                 .controlSize(.mini)
                 .buttonStyle(.bordered)
-            }
-            HStack {
-                Text("Shadow").frame(width: 72, alignment: .leading)
-                Slider(value: $config.shadowRadius, in: 0...60)
-                    .onChange(of: config) { _, val in onChange(val) }
             }
 
             Divider()
@@ -838,6 +844,16 @@ private struct BackdropPopoverView: View {
                 .onChange(of: config.showWindowChrome) { _, _ in onChange(config) }
 
             if config.showWindowChrome {
+                HStack {
+                    Text("Bar Size").frame(width: 72, alignment: .leading)
+                    Slider(value: $config.windowChromeHeight, in: 36...120, step: 2)
+                        .onChange(of: config) { _, val in onChange(val) }
+                    Text("\(Int(config.windowChromeHeight))px")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                        .frame(width: 36, alignment: .trailing)
+                }
                 HStack {
                     Toggle("Dark Bar", isOn: $config.windowChromeDark)
                         .onChange(of: config.windowChromeDark) { _, _ in onChange(config) }

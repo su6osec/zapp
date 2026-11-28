@@ -68,23 +68,23 @@ enum EditorTool: String, CaseIterable, Codable, Identifiable {
 
     var tooltip: String {
         switch self {
-        case .select: return "Crop & Select — Drag to crop or click annotations to move & resize"
-        case .sliceCutout: return "Slice Cutout — Drag a horizontal or vertical strip to remove extra space"
-        case .arrow: return "Arrow — Drag to point at UI elements (drag yellow dot to curve)"
-        case .rectangle: return "Rectangle — Highlight a region with a rounded box"
-        case .oval: return "Oval — Circle or highlight buttons, icons, or targets"
-        case .pen: return "Freehand Pen — Sketch smooth variable-width ink strokes"
-        case .highlighter: return "Highlighter — Mark text or UI cleanly with translucent color"
-        case .spotlight: return "Spotlight — Dim the background to spotlight one focal area"
-        case .stepCounter: return "Step Counter — Click to stamp numbered steps (1, 2, 3…)"
-        case .text: return "Text — Click anywhere to add a customizable text label"
-        case .callout: return "Callout Bubble — Click to add a speech note with a draggable pointer tail"
+        case .select: return "Crop & Select (V) — Drag to crop/copy a region, or click annotations to move & resize"
+        case .sliceCutout: return "Slice Cutout — Drag across extra rows or columns to remove whitespace cleanly"
+        case .arrow: return "Arrow (A) — Point at UI elements (hold ⇧ to snap 45°, drag yellow midpoint to curve)"
+        case .rectangle: return "Rectangle (R) — Draw crisp highlight frames (hold ⇧ for square)"
+        case .oval: return "Oval (O) — Circle buttons or icons (hold ⇧ for circle)"
+        case .pen: return "Freehand Pen (P) — Draw smooth variable-width ink strokes"
+        case .highlighter: return "Highlighter (H) — Mark text or UI cleanly (hold ⇧ for straight line)"
+        case .spotlight: return "Spotlight — Dim the surroundings to draw focus to one focal area"
+        case .stepCounter: return "Step Counter — Click to stamp numbered callouts (1, 2, 3…)"
+        case .text: return "Text (T) — Click anywhere to add a bold readable label"
+        case .callout: return "Callout Bubble — Add a speech bubble with an adjustable pointer tail"
         case .keycap: return "Keycap Badge — Stamp styled keyboard shortcut badges"
-        case .magnifier: return "Magnifier — Drag a lens to zoom in on fine pixel details"
-        case .pixelate: return "Pixelate Redact — Hide passwords, names, or secrets with mosaic blocks"
-        case .blur: return "Blur Redact — Smoothly blur sensitive areas or text"
-        case .textBlur: return "Text Erase — Drag over text to blur or erase it seamlessly"
-        case .ruler: return "Pixel Ruler — Measure exact pixel spacing and element bounds"
+        case .magnifier: return "Magnifier — Drag a zoom lens over small UI or pixel details"
+        case .pixelate: return "Pixelate Redact — Hide passwords, keys, or faces with mosaic blocks"
+        case .blur: return "Blur Redact (B) — Smoothly blur sensitive areas or text"
+        case .textBlur: return "Text Erase — Drag over text to blur or remove it cleanly"
+        case .ruler: return "Pixel Ruler — Measure pixel distances and spacing"
         }
     }
 }
@@ -355,8 +355,8 @@ enum ColorVisionMode: String, CaseIterable, Identifiable {
 struct BackdropConfig: Codable, Equatable {
     var enabled: Bool = false
     var padding: CGFloat = 48
-    var cornerRadius: CGFloat = 16
-    var shadowRadius: CGFloat = 24
+    var cornerRadius: CGFloat = 24
+    var shadowRadius: CGFloat = 28
     var shadowOpacity: CGFloat = 0.38
     var gradientStart: CodableColor = CodableColor(hex: "#6366F1")
     var gradientMid: CodableColor = CodableColor(hex: "#8B5CF6")
@@ -366,6 +366,27 @@ struct BackdropConfig: Codable, Equatable {
     var showWindowChrome: Bool = false
     var windowChromeDark: Bool = true
     var windowChromeTitle: String = ""
+    var windowChromeHeight: CGFloat = 64
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        padding = try c.decodeIfPresent(CGFloat.self, forKey: .padding) ?? 48
+        cornerRadius = try c.decodeIfPresent(CGFloat.self, forKey: .cornerRadius) ?? 24
+        shadowRadius = try c.decodeIfPresent(CGFloat.self, forKey: .shadowRadius) ?? 28
+        shadowOpacity = try c.decodeIfPresent(CGFloat.self, forKey: .shadowOpacity) ?? 0.38
+        gradientStart = try c.decodeIfPresent(CodableColor.self, forKey: .gradientStart) ?? CodableColor(hex: "#6366F1")
+        gradientMid = try c.decodeIfPresent(CodableColor.self, forKey: .gradientMid) ?? CodableColor(hex: "#8B5CF6")
+        gradientEnd = try c.decodeIfPresent(CodableColor.self, forKey: .gradientEnd) ?? CodableColor(hex: "#EC4899")
+        gradientAngle = try c.decodeIfPresent(CGFloat.self, forKey: .gradientAngle) ?? 135
+        aspectRatio = try c.decodeIfPresent(BackdropAspectRatio.self, forKey: .aspectRatio) ?? .free
+        showWindowChrome = try c.decodeIfPresent(Bool.self, forKey: .showWindowChrome) ?? false
+        windowChromeDark = try c.decodeIfPresent(Bool.self, forKey: .windowChromeDark) ?? true
+        windowChromeTitle = try c.decodeIfPresent(String.self, forKey: .windowChromeTitle) ?? ""
+        windowChromeHeight = try c.decodeIfPresent(CGFloat.self, forKey: .windowChromeHeight) ?? 64
+    }
 }
 
 struct ZappDocumentSnapshot: Codable, Identifiable {
