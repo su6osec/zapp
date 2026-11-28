@@ -58,12 +58,15 @@ final class GitHubUpdateManager: NSObject, ObservableObject {
     private var wakeObserver: NSObjectProtocol?
     private var cachedETag: String?
     private var lastNotifiedTag: String?
+    private var hasStartedMonitoring = false
 
     private override init() {
         super.init()
     }
 
     func startMonitoring() {
+        guard !hasStartedMonitoring else { return }
+        hasStartedMonitoring = true
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in

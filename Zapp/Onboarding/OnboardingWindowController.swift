@@ -527,7 +527,7 @@ private struct OnboardingWizardView: View {
                     symbol: "rectangle.dashed.badge.record",
                     title: "Screen Recording (Required)",
                     detail: permissions.screenRecordingNeedsSettings
-                        ? "Enable Zapp in Privacy & Security → Screen Recording, then click Relaunch Zapp."
+                        ? "Enable Zapp in Screen Recording. If Zapp is already ON from an older build, remove it (–), re-add it, and click Relaunch Zapp."
                         : "Capture areas, windows, scrolling pages, and screen video.",
                     buttonTitle: permissions.screenRecordingNeedsSettings ? "Open Settings" : "Grant",
                     action: { permissions.requestScreenRecording() }
@@ -541,7 +541,7 @@ private struct OnboardingWizardView: View {
                     symbol: "hand.raised.circle",
                     title: "Accessibility / Device Control (Required)",
                     detail: permissions.accessibilityNeedsSettings
-                        ? "Enable Zapp in Privacy & Security → Accessibility."
+                        ? "Enable Zapp in Accessibility. If Zapp is already ON from an older build, remove it with (–) and re-enable it."
                         : "Required for scrolling capture and global keyboard shortcuts.",
                     buttonTitle: permissions.accessibilityNeedsSettings ? "Open Settings" : "Grant",
                     action: { permissions.requestAccessibility() }
