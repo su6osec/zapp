@@ -63,21 +63,20 @@ enum BackdropRenderer {
         let cardRect = CGRect(x: pad, y: pad, width: w, height: h)
         let r = min(max(0, cornerRadius), min(CGFloat(w), CGFloat(h)) / 2)
         let path = CGPath(roundedRect: cardRect, cornerWidth: r, cornerHeight: r, transform: nil)
+        ctx.saveGState()
         if shadowRadius > 0 {
-            ctx.saveGState()
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -shadowRadius * 0.35),
                 blur: shadowRadius,
                 color: NSColor.black.withAlphaComponent(0.38).cgColor
             )
-            ctx.addPath(path)
-            ctx.setFillColor(NSColor.black.cgColor)
-            ctx.fillPath()
-            ctx.restoreGState()
         }
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.addPath(path)
         ctx.clip()
         ctx.draw(cgImage, in: cardRect)
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
         return ctx.makeImage() ?? cgImage
     }
 
@@ -192,18 +191,16 @@ enum BackdropRenderer {
             transform: nil
         )
 
-        if backdrop.shadowRadius > 0 && (!transparentBase || backdrop.enabled || backdrop.showWindowChrome) {
-            outCtx.saveGState()
+        let useCardShadow = backdrop.shadowRadius > 0 && (!transparentBase || backdrop.enabled || backdrop.showWindowChrome)
+        outCtx.saveGState()
+        if useCardShadow {
             outCtx.setShadow(
                 offset: CGSize(width: 0, height: -backdrop.shadowRadius * 0.35),
                 blur: backdrop.shadowRadius,
                 color: NSColor.black.withAlphaComponent(backdrop.shadowOpacity).cgColor
             )
-            outCtx.addPath(cardPath)
-            outCtx.setFillColor(NSColor.black.cgColor)
-            outCtx.fillPath()
-            outCtx.restoreGState()
         }
+        outCtx.beginTransparencyLayer(auxiliaryInfo: nil)
 
         // Single unified outer clip rounds Chrome top corners & screenshot bottom corners cleanly (zero double top corners)
         outCtx.saveGState()
@@ -265,6 +262,8 @@ enum BackdropRenderer {
             }
         }
 
+        outCtx.restoreGState()
+        outCtx.endTransparencyLayer()
         outCtx.restoreGState()
         return outCtx.makeImage() ?? contentCG
     }
@@ -617,30 +616,68 @@ enum BackdropRenderer {
 
     private static func drawMagnifier(_ ann: ZappAnnotation, in ctx: CGContext, baseImage: CGImage?, imageOrigin: CGPoint) {
         let r = ann.rect
+        guard r.width >= 4, r.height >= 4 else { return }
+
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -4),
+            blur: 14,
+            color: NSColor.black.withAlphaComponent(0.45).cgColor
+        )
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+
+        ctx.saveGState()
+        ctx.addEllipse(in: r)
+        ctx.clip()
+
+        // Clean neutral glass backing so dragging near an edge never leaves a harsh black void
+        ctx.setFillColor(NSColor(srgbRed: 0.13, green: 0.14, blue: 0.18, alpha: 1.0).cgColor)
+        ctx.fill(r)
+
         if let baseImage {
-            let srcW = r.width / max(1.2, ann.magnification)
-            let srcH = r.height / max(1.2, ann.magnification)
+            let zoom = max(1.2, ann.magnification)
+            let srcW = r.width / zoom
+            let srcH = r.height / zoom
             let centerInImg = CGPoint(x: r.midX - imageOrigin.x, y: r.midY - imageOrigin.y)
-            let cropRect = CGRect(
+            let requestedSrc = CGRect(
                 x: centerInImg.x - srcW / 2,
                 y: centerInImg.y - srcH / 2,
                 width: srcW,
                 height: srcH
-            ).intersection(CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height))
-            if let cropped = baseImage.cropping(to: cropRect) {
+            )
+            let imgBounds = CGRect(x: 0, y: 0, width: baseImage.width, height: baseImage.height)
+            let clipped = requestedSrc.intersection(imgBounds)
+            if !clipped.isNull, clipped.width >= 1, clipped.height >= 1,
+               let cropped = baseImage.cropping(to: clipped) {
+                let destRect = CGRect(
+                    x: r.minX + (clipped.minX - requestedSrc.minX) * zoom,
+                    y: r.minY + (clipped.minY - requestedSrc.minY) * zoom,
+                    width: clipped.width * zoom,
+                    height: clipped.height * zoom
+                )
                 ctx.saveGState()
-                ctx.addEllipse(in: r)
-                ctx.clip()
-                ctx.translateBy(x: r.minX, y: r.maxY)
+                ctx.translateBy(x: destRect.minX, y: destRect.maxY)
                 ctx.scaleBy(x: 1, y: -1)
                 ctx.interpolationQuality = .none
-                ctx.draw(cropped, in: CGRect(origin: .zero, size: r.size))
+                ctx.draw(cropped, in: CGRect(origin: .zero, size: destRect.size))
                 ctx.restoreGState()
             }
         }
+        ctx.restoreGState()
+
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+
+        // Crisp subtle inner highlight + outer lens ring
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.32).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.strokeEllipse(in: r.insetBy(dx: 1.5, dy: 1.5))
+
         ctx.setStrokeColor(ann.strokeColor.cgColor)
-        ctx.setLineWidth(max(3.5, ann.strokeWidth * 0.6))
+        ctx.setLineWidth(max(3.5, ann.strokeWidth * 0.55))
         ctx.strokeEllipse(in: r)
+        ctx.restoreGState()
     }
 
     private static func drawRulerImprint(_ ann: ZappAnnotation, in ctx: CGContext) {

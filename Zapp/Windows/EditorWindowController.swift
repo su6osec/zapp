@@ -82,8 +82,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 920, height: 500)
-        window.backgroundColor = NSColor(calibratedWhite: 0.11, alpha: 1.0)
+        window.minSize = NSSize(width: 960, height: 520)
+        window.backgroundColor = NSColor(calibratedWhite: 0.105, alpha: 1.0)
 
         super.init(window: window)
         window.delegate = self
@@ -134,15 +134,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
         let topRow = NSStackView()
         topRow.orientation = .horizontal
-        topRow.spacing = 6
+        topRow.spacing = 8
         topRow.alignment = .centerY
         topRow.translatesAutoresizingMaskIntoConstraints = false
 
         // Draggable Zapp logo
         let logoDragView = DraggableLogoView(canvasView: canvasView, sourceAppName: sourceAppName)
         logoDragView.translatesAutoresizingMaskIntoConstraints = false
-        logoDragView.widthAnchor.constraint(equalToConstant: 26).isActive = true
-        logoDragView.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        logoDragView.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        logoDragView.heightAnchor.constraint(equalToConstant: 28).isActive = true
         topRow.addArrangedSubview(logoDragView)
 
         // Undo / Redo group (starts hidden; reveals once document has changes)
@@ -151,7 +151,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         redoButton.target = self
         redoButton.action = #selector(redoAction)
         undoRedoGroup.orientation = .horizontal
-        undoRedoGroup.spacing = 3
+        undoRedoGroup.spacing = 4
         undoRedoGroup.alignment = .centerY
         undoRedoGroup.addArrangedSubview(makeToolbarDivider())
         undoRedoGroup.addArrangedSubview(undoButton)
@@ -164,15 +164,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         // Core Tool Strip inside a sleek pill container
         let toolStripBg = NSView()
         toolStripBg.wantsLayer = true
-        toolStripBg.layer?.cornerRadius = 9
-        toolStripBg.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+        toolStripBg.layer?.cornerRadius = 10
+        toolStripBg.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.24).cgColor
         toolStripBg.layer?.borderWidth = 1
-        toolStripBg.layer?.borderColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        toolStripBg.layer?.borderColor = NSColor.white.withAlphaComponent(0.08).cgColor
         toolStripBg.translatesAutoresizingMaskIntoConstraints = false
 
         let toolStack = NSStackView()
         toolStack.orientation = .horizontal
-        toolStack.spacing = 2
+        toolStack.spacing = 3
         toolStack.alignment = .centerY
         toolStack.translatesAutoresizingMaskIntoConstraints = false
 
@@ -186,8 +186,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         }
         toolStripBg.addSubview(toolStack)
         NSLayoutConstraint.activate([
-            toolStack.leadingAnchor.constraint(equalTo: toolStripBg.leadingAnchor, constant: 4),
-            toolStack.trailingAnchor.constraint(equalTo: toolStripBg.trailingAnchor, constant: -4),
+            toolStack.leadingAnchor.constraint(equalTo: toolStripBg.leadingAnchor, constant: 6),
+            toolStack.trailingAnchor.constraint(equalTo: toolStripBg.trailingAnchor, constant: -6),
             toolStack.topAnchor.constraint(equalTo: toolStripBg.topAnchor, constant: 3),
             toolStack.bottomAnchor.constraint(equalTo: toolStripBg.bottomAnchor, constant: -3)
         ])
@@ -197,38 +197,54 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         topRow.addArrangedSubview(spacer)
 
-        // Utility Actions (OCR, Auto-Redact, Frame, Pin)
+        // Utility Actions grouped cleanly (OCR, Auto-Redact, Frame, Pin)
+        let utilBg = NSView()
+        utilBg.wantsLayer = true
+        utilBg.layer?.cornerRadius = 10
+        utilBg.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.04).cgColor
+        utilBg.layer?.borderWidth = 1
+        utilBg.layer?.borderColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        utilBg.translatesAutoresizingMaskIntoConstraints = false
+
         let ocrBtn = ToolbarIconButton(symbolName: "text.viewfinder", tooltip: "OCR & QR Code — Extract text or scan QR codes")
         ocrBtn.target = self
         ocrBtn.action = #selector(showOCRPopover(_:))
-        topRow.addArrangedSubview(ocrBtn)
 
         let autoRedactBtn = ToolbarIconButton(symbolName: "eye.slash.fill", tooltip: "Auto-Redact Secrets — Automatically pixelate emails, API keys, tokens & IPs")
         autoRedactBtn.target = self
         autoRedactBtn.action = #selector(autoRedactSecrets)
-        topRow.addArrangedSubview(autoRedactBtn)
 
         frameButton.toolTip = "Frame, Rounded Corners, Shadow & macOS Window Chrome"
         frameButton.target = self
         frameButton.action = #selector(showBackdropPopover(_:))
-        topRow.addArrangedSubview(frameButton)
 
         let pinBtn = ToolbarIconButton(symbolName: "pin.fill", tooltip: "Pin Floating Window (⌘P) — Keep this screenshot always-on-top")
         pinBtn.target = self
         pinBtn.action = #selector(pinWindow)
-        topRow.addArrangedSubview(pinBtn)
 
-        topRow.addArrangedSubview(makeToolbarDivider())
+        let utilStack = NSStackView(views: [ocrBtn, autoRedactBtn, frameButton, pinBtn])
+        utilStack.orientation = .horizontal
+        utilStack.spacing = 4
+        utilStack.alignment = .centerY
+        utilStack.translatesAutoresizingMaskIntoConstraints = false
+        utilBg.addSubview(utilStack)
+        NSLayoutConstraint.activate([
+            utilStack.leadingAnchor.constraint(equalTo: utilBg.leadingAnchor, constant: 5),
+            utilStack.trailingAnchor.constraint(equalTo: utilBg.trailingAnchor, constant: -5),
+            utilStack.topAnchor.constraint(equalTo: utilBg.topAnchor, constant: 3),
+            utilStack.bottomAnchor.constraint(equalTo: utilBg.bottomAnchor, constant: -3)
+        ])
+        topRow.addArrangedSubview(utilBg)
 
-        // Primary CTAs (Copy & Save)
+        // Primary CTAs (Copy & Save — immediately close preview window)
         let copyBtn = ToolbarPillButton(title: "Copy", symbolName: "doc.on.clipboard", isAccent: false)
-        copyBtn.toolTip = "Copy (⌘C) — Copy finished image to clipboard"
+        copyBtn.toolTip = "Copy & Close (⌘C) — Copy finished image to clipboard and dismiss window"
         copyBtn.target = self
         copyBtn.action = #selector(copyFullImageAction)
         topRow.addArrangedSubview(copyBtn)
 
         let saveBtn = ToolbarPillButton(title: "Save", symbolName: "square.and.arrow.down", isAccent: true)
-        saveBtn.toolTip = "Save (⌘S) — Save finished image to your Save Folder"
+        saveBtn.toolTip = "Save & Close (⌘S) — Save finished image to Save Folder and dismiss window"
         saveBtn.target = self
         saveBtn.action = #selector(saveAction)
         topRow.addArrangedSubview(saveBtn)
@@ -352,19 +368,34 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         statusZoomLabel.translatesAutoresizingMaskIntoConstraints = false
         statusZoomLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 42).isActive = true
 
+        let zoomCapsule = NSView()
+        zoomCapsule.wantsLayer = true
+        zoomCapsule.layer?.cornerRadius = 11
+        zoomCapsule.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.06).cgColor
+        zoomCapsule.layer?.borderWidth = 1
+        zoomCapsule.layer?.borderColor = NSColor.white.withAlphaComponent(0.09).cgColor
+        zoomCapsule.translatesAutoresizingMaskIntoConstraints = false
+
         let zoomStack = NSStackView(views: [zoomOutBtn, zoomFitBtn, statusZoomLabel, zoom100Btn, zoomInBtn])
         zoomStack.orientation = .horizontal
-        zoomStack.spacing = 4
+        zoomStack.spacing = 3
         zoomStack.alignment = .centerY
         zoomStack.translatesAutoresizingMaskIntoConstraints = false
+        zoomCapsule.addSubview(zoomStack)
+        NSLayoutConstraint.activate([
+            zoomStack.leadingAnchor.constraint(equalTo: zoomCapsule.leadingAnchor, constant: 4),
+            zoomStack.trailingAnchor.constraint(equalTo: zoomCapsule.trailingAnchor, constant: -4),
+            zoomStack.topAnchor.constraint(equalTo: zoomCapsule.topAnchor, constant: 2),
+            zoomStack.bottomAnchor.constraint(equalTo: zoomCapsule.bottomAnchor, constant: -2)
+        ])
 
-        let moreBtn = ToolbarPillButton(title: "More ▾", symbolName: nil, isAccent: false, height: 21)
+        let moreBtn = ToolbarPillButton(title: "More ▾", symbolName: nil, isAccent: false, height: 22)
         moreBtn.target = self
         moreBtn.action = #selector(showMoreMenu(_:))
 
         statusBar.addSubview(statusColorSwatch)
         statusBar.addSubview(statusColorLabel)
-        statusBar.addSubview(zoomStack)
+        statusBar.addSubview(zoomCapsule)
         statusBar.addSubview(moreBtn)
 
         root.addSubview(toolbar)
@@ -376,10 +407,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             toolbar.topAnchor.constraint(equalTo: root.topAnchor),
             toolbar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            toolbar.heightAnchor.constraint(equalToConstant: 46),
+            toolbar.heightAnchor.constraint(equalToConstant: 50),
 
-            topRow.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 76), // clear traffic lights
-            topRow.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -10),
+            topRow.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 86), // clear traffic lights cleanly
+            topRow.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -16),
             topRow.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor),
 
             toolbarHairline.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor),
@@ -390,10 +421,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             subBar.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             subBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             subBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            subBar.heightAnchor.constraint(equalToConstant: 36),
+            subBar.heightAnchor.constraint(equalToConstant: 42),
 
-            subRow.leadingAnchor.constraint(equalTo: subBar.leadingAnchor, constant: 12),
-            subRow.trailingAnchor.constraint(equalTo: subBar.trailingAnchor, constant: -10),
+            subRow.leadingAnchor.constraint(equalTo: subBar.leadingAnchor, constant: 16),
+            subRow.trailingAnchor.constraint(equalTo: subBar.trailingAnchor, constant: -16),
             subRow.centerYAnchor.constraint(equalTo: subBar.centerYAnchor),
 
             subHairline.leadingAnchor.constraint(equalTo: subBar.leadingAnchor),
@@ -409,27 +440,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusBar.heightAnchor.constraint(equalToConstant: 30),
+            statusBar.heightAnchor.constraint(equalToConstant: 34),
 
             statusHairline.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor),
             statusHairline.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor),
             statusHairline.topAnchor.constraint(equalTo: statusBar.topAnchor),
             statusHairline.heightAnchor.constraint(equalToConstant: 1),
 
-            statusColorSwatch.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 12),
+            statusColorSwatch.leadingAnchor.constraint(equalTo: statusBar.leadingAnchor, constant: 16),
             statusColorSwatch.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusColorSwatch.widthAnchor.constraint(equalToConstant: 14),
-            statusColorSwatch.heightAnchor.constraint(equalToConstant: 14),
+            statusColorSwatch.widthAnchor.constraint(equalToConstant: 15),
+            statusColorSwatch.heightAnchor.constraint(equalToConstant: 15),
 
             statusColorLabel.leadingAnchor.constraint(equalTo: statusColorSwatch.trailingAnchor, constant: 8),
             statusColorLabel.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
-            statusColorLabel.trailingAnchor.constraint(lessThanOrEqualTo: zoomStack.leadingAnchor, constant: -12),
+            statusColorLabel.trailingAnchor.constraint(lessThanOrEqualTo: zoomCapsule.leadingAnchor, constant: -14),
 
-            moreBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -10),
+            moreBtn.trailingAnchor.constraint(equalTo: statusBar.trailingAnchor, constant: -16),
             moreBtn.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor),
 
-            zoomStack.trailingAnchor.constraint(equalTo: moreBtn.leadingAnchor, constant: -10),
-            zoomStack.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
+            zoomCapsule.trailingAnchor.constraint(equalTo: moreBtn.leadingAnchor, constant: -10),
+            zoomCapsule.centerYAnchor.constraint(equalTo: statusBar.centerYAnchor)
         ])
 
         window.contentView = root
@@ -728,12 +759,42 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             return
         }
 
-        // 11. Idle / Nothing selected
-        let hint = makeContextLabel("Select a tool above to annotate — dragging now won't mark the screenshot")
-        let bordersBtn = ToolbarPillButton(title: "Borders & Chrome…", symbolName: "macwindow", isAccent: false, height: 23)
+        // 11. Idle / Nothing selected — 1-click Beautify & Window Chrome strip
+        let bgLbl = makeContextLabel("Backdrop:")
+        let noBgBtn = ToolbarPillButton(title: "None", symbolName: nil, isAccent: !canvasView.backdrop.enabled, height: 22)
+        noBgBtn.toolTip = "Transparent / Plain screenshot with rounded corners & shadow"
+        noBgBtn.tag = -1
+        noBgBtn.target = self
+        noBgBtn.action = #selector(ctxQuickBackdropClicked(_:))
+
+        contextAreaStack.addArrangedSubview(bgLbl)
+        contextAreaStack.addArrangedSubview(noBgBtn)
+
+        for idx in 0..<min(4, BackdropRenderer.presets.count) {
+            let p = BackdropRenderer.presets[idx]
+            let gradBtn = ColorSwatchButton(color: CodableColor(hex: p.mid).nsColor, tooltip: "Apply \(p.name) Backdrop")
+            gradBtn.tag = idx
+            gradBtn.isSelectedSwatch = canvasView.backdrop.enabled && canvasView.backdrop.gradientStart == CodableColor(hex: p.start)
+            gradBtn.target = self
+            gradBtn.action = #selector(ctxQuickBackdropClicked(_:))
+            contextAreaStack.addArrangedSubview(gradBtn)
+        }
+
+        let chromeBtn = ToolbarPillButton(
+            title: "Chrome ●●●",
+            symbolName: "macwindow",
+            isAccent: canvasView.backdrop.showWindowChrome,
+            height: 22
+        )
+        chromeBtn.toolTip = "Toggle macOS Window Titlebar around screenshot"
+        chromeBtn.target = self
+        chromeBtn.action = #selector(ctxToggleWindowChrome)
+
+        let bordersBtn = ToolbarPillButton(title: "Borders & Size…", symbolName: "slider.horizontal.3", isAccent: false, height: 22)
         bordersBtn.target = self
         bordersBtn.action = #selector(showBackdropPopover(_:))
-        contextAreaStack.addArrangedSubview(hint)
+
+        contextAreaStack.addArrangedSubview(chromeBtn)
         contextAreaStack.addArrangedSubview(bordersBtn)
     }
 
@@ -909,6 +970,23 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         canvasView.updateSelectedAnnotation { $0.magnification = z }
     }
 
+    @objc private func ctxQuickBackdropClicked(_ sender: NSButton) {
+        canvasView.applyQuickBackdropPreset(index: sender.tag >= 0 ? sender.tag : nil)
+        syncFrameButtonState()
+        rebuildContextBar()
+    }
+
+    @objc private func ctxToggleWindowChrome() {
+        var next = canvasView.backdrop
+        next.showWindowChrome.toggle()
+        if next.windowChromeTitle.isEmpty {
+            next.windowChromeTitle = sourceAppName
+        }
+        canvasView.applyBackdrop(next, undoActionName: "Toggle Window Chrome")
+        syncFrameButtonState()
+        rebuildContextBar()
+    }
+
     @objc private func zoomOutClicked() { canvasView.zoomStep(factor: 0.8) }
     @objc private func zoomInClicked() { canvasView.zoomStep(factor: 1.25) }
     @objc private func zoomFitClicked() { canvasView.zoomFitWindow() }
@@ -918,23 +996,48 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         canvasView.addPaddingAroundSelection(16)
     }
 
-    @objc func copy(_ sender: Any?) { copyAction() }
+    @objc func copy(_ sender: Any?) { copyFullImageAction() }
     @objc func paste(_ sender: Any?) { pasteAction() }
 
-    @objc func copyFullImageAction() {
+    @discardableResult
+    private func performCopyToClipboard(closeAfter: Bool) -> Bool {
         let img = canvasView.compositeRasterSelectionImage() ?? canvasView.compositeFinalImage()
-        guard let img else { return }
+        guard let img else { return false }
         ExportManager.copyToClipboard(cgImage: img)
+        saveHistorySnapshot()
         NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
-        ToastHUD.shared.show(message: "Copied to Clipboard")
+        ToastHUD.shared.show(message: "Copied to Clipboard", subtitle: closeAfter ? "Ready to paste (⌘V)" : nil)
+        if closeAfter {
+            window?.close()
+        }
+        return true
+    }
+
+    private func performSaveToDisk(closeAfter: Bool) {
+        guard let img = canvasView.compositeFinalImage() else { return }
+        do {
+            let url = try ExportManager.saveToDefaultFolder(cgImage: img, sourceAppName: sourceAppName, overrideFileURL: sourceFileURL)
+            saveHistorySnapshot()
+            NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
+            ToastHUD.shared.show(message: "Saved", subtitle: url.lastPathComponent)
+            if closeAfter {
+                window?.close()
+            }
+        } catch {
+            ToastHUD.shared.show(message: "Save Failed", symbol: "xmark.octagon.fill", subtitle: error.localizedDescription)
+        }
+    }
+
+    @objc func copyFullImageAction() {
+        performCopyToClipboard(closeAfter: true)
+    }
+
+    @objc func copyKeepOpenAction() {
+        performCopyToClipboard(closeAfter: false)
     }
 
     @objc func copyAction() {
-        if canvasView.copySelectedOrImage() { return }
-        guard let img = canvasView.compositeFinalImage() else { return }
-        ExportManager.copyToClipboard(cgImage: img)
-        NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
-        ToastHUD.shared.show(message: "Copied to Clipboard")
+        performCopyToClipboard(closeAfter: true)
     }
 
     @objc func pasteAction() {
@@ -942,14 +1045,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     }
 
     @objc func saveAction() {
-        guard let img = canvasView.compositeFinalImage() else { return }
-        do {
-            let url = try ExportManager.saveToDefaultFolder(cgImage: img, sourceAppName: sourceAppName, overrideFileURL: sourceFileURL)
-            NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
-            ToastHUD.shared.show(message: "Saved", subtitle: url.lastPathComponent)
-        } catch {
-            ToastHUD.shared.show(message: "Save Failed", symbol: "xmark.octagon.fill", subtitle: error.localizedDescription)
-        }
+        performSaveToDisk(closeAfter: true)
     }
 
     @objc func saveAsAction() {
@@ -1024,6 +1120,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         clearItem.isEnabled = canvasView.hasAnnotations
         menu.addItem(clearItem)
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Copy & Keep Open (⌘⇧C)", action: #selector(copyKeepOpenAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Save As… (⌘⇧S)", action: #selector(saveAsAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Print… (⌘⇧P)", action: #selector(printAction), keyEquivalent: "").target = self
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
@@ -1108,15 +1205,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         case .close:
             window?.close()
         case .copyAndClose:
-            copyAction()
-            window?.close()
+            performCopyToClipboard(closeAfter: true)
         case .saveAndClose:
-            saveAction()
-            window?.close()
+            performSaveToDisk(closeAfter: true)
         case .copySaveAndClose:
-            copyAction()
-            saveAction()
-            window?.close()
+            performCopyToClipboard(closeAfter: false)
+            performSaveToDisk(closeAfter: true)
         }
     }
 
@@ -1126,11 +1220,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder is NSTextView {
+            return super.performKeyEquivalent(with: event)
+        }
         let flags = event.modifierFlags
-        if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "p" {
-            if flags.contains(.shift) { printAction() }
-            else { pinWindow() }
-            return true
+        if flags.contains(.command), let ch = event.charactersIgnoringModifiers?.lowercased() {
+            switch ch {
+            case "c":
+                if flags.contains(.shift) { copyKeepOpenAction() }
+                else { copyFullImageAction() }
+                return true
+            case "s":
+                if flags.contains(.shift) { saveAsAction() }
+                else { saveAction() }
+                return true
+            case "p":
+                if flags.contains(.shift) { printAction() }
+                else { pinWindow() }
+                return true
+            default:
+                break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -1146,6 +1256,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
                 liftSubject()
                 return
             }
+            if flags.contains(.shift) && event.charactersIgnoringModifiers?.lowercased() == "c" {
+                copyKeepOpenAction()
+                return
+            }
             if flags.contains(.shift) && event.charactersIgnoringModifiers?.lowercased() == "p" {
                 printAction()
                 return
@@ -1155,7 +1269,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
                 return
             }
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "c": copyAction(); return
+            case "c": copyFullImageAction(); return
             case "v": pasteAction(); return
             case "s": saveAction(); return
             case "p": pinWindow(); return

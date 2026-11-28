@@ -317,13 +317,28 @@ final class CanvasView: NSView {
 
     private func fitScaleForWindow() -> CGFloat {
         let chromeH: CGFloat = backdrop.showWindowChrome ? max(36, backdrop.windowChromeHeight) : 0
-        let shadowPad: CGFloat = (!backdrop.enabled && backdrop.shadowRadius > 0) ? backdrop.shadowRadius * 1.4 : 0
+        let shadowPad: CGFloat = (!backdrop.enabled && backdrop.shadowRadius > 0) ? backdrop.shadowRadius * 1.45 : 0
         let pad = backdrop.enabled ? backdrop.padding * 2 : shadowPad
-        let availW = max(100, bounds.width - 48)
-        let availH = max(100, bounds.height - 48)
+        let availW = max(120, bounds.width - 76)
+        let availH = max(120, bounds.height - 64)
         let sx = availW / max(1, canvasSize.width + pad)
         let sy = availH / max(1, canvasSize.height + chromeH + pad)
         return max(0.05, min(8.0, min(sx, sy)))
+    }
+
+    func applyQuickBackdropPreset(index: Int?) {
+        var next = backdrop
+        if let index, index >= 0, index < BackdropRenderer.presets.count {
+            let p = BackdropRenderer.presets[index]
+            next.enabled = true
+            next.gradientStart = CodableColor(hex: p.start)
+            next.gradientMid = CodableColor(hex: p.mid)
+            next.gradientEnd = CodableColor(hex: p.end)
+            applyBackdrop(next, undoActionName: "Apply Backdrop")
+        } else {
+            next.enabled = false
+            applyBackdrop(next, undoActionName: "Remove Backdrop")
+        }
     }
 
     private func clampPanOffset() {
@@ -1030,6 +1045,10 @@ final class CanvasView: NSView {
                 return
             }
             if sel.contains(docPt) {
+                if event.clickCount == 2 {
+                    applyCropToSelection()
+                    return
+                }
                 dragMode = .moveRasterSelection
                 dragLastDocPt = docPt
                 return
@@ -1136,9 +1155,10 @@ final class CanvasView: NSView {
         }
 
         if activeTool == .select {
+            let start = clampToCanvas(docPt)
             dragMode = .drawRasterSelection
-            dragStartDocPt = docPt
-            rasterSelection = CGRect(origin: docPt, size: .zero)
+            dragStartDocPt = start
+            rasterSelection = CGRect(origin: start, size: .zero)
             contrastReport = nil
             needsDisplay = true
             return
@@ -1258,18 +1278,20 @@ final class CanvasView: NSView {
                 height: abs(docPt.y - dragStartDocPt.y)
             )
         case .drawRasterSelection:
+            let clamped = clampToCanvas(docPt)
             rasterSelection = CGRect(
-                x: min(dragStartDocPt.x, docPt.x),
-                y: min(dragStartDocPt.y, docPt.y),
-                width: abs(docPt.x - dragStartDocPt.x),
-                height: abs(docPt.y - dragStartDocPt.y)
+                x: min(dragStartDocPt.x, clamped.x),
+                y: min(dragStartDocPt.y, clamped.y),
+                width: abs(clamped.x - dragStartDocPt.x),
+                height: abs(clamped.y - dragStartDocPt.y)
             )
         case .drawSliceCutout:
+            let clamped = clampToCanvas(docPt)
             sliceStripRect = CGRect(
-                x: min(dragStartDocPt.x, docPt.x),
-                y: min(dragStartDocPt.y, docPt.y),
-                width: max(4, abs(docPt.x - dragStartDocPt.x)),
-                height: max(4, abs(docPt.y - dragStartDocPt.y))
+                x: min(dragStartDocPt.x, clamped.x),
+                y: min(dragStartDocPt.y, clamped.y),
+                width: max(4, abs(clamped.x - dragStartDocPt.x)),
+                height: max(4, abs(clamped.y - dragStartDocPt.y))
             )
         case .moveAnnotation:
             guard let id = selectedAnnotationID,
@@ -1277,7 +1299,11 @@ final class CanvasView: NSView {
             let dx = docPt.x - dragLastDocPt.x
             let dy = docPt.y - dragLastDocPt.y
             annotations[idx].translate(dx: dx, dy: dy)
-            expandCanvasToInclude(annotations[idx].boundingBox)
+            if annotations[idx].kind == .imageOverlay {
+                expandCanvasToInclude(annotations[idx].boundingBox)
+            } else if annotations[idx].kind == .magnifier || annotations[idx].kind == .pixelate || annotations[idx].kind == .blur || annotations[idx].kind == .spotlight {
+                annotations[idx].rect = clampRectInsideCanvas(annotations[idx].rect)
+            }
             dragLastDocPt = docPt
         case .moveControlPoint:
             guard let id = selectedAnnotationID,
@@ -1297,16 +1323,28 @@ final class CanvasView: NSView {
                 if handle == 0 { annotations[idx].startPoint = docPt }
                 else { annotations[idx].endPoint = docPt }
             } else {
+                let kind = annotations[idx].kind
+                let shouldClamp = (kind == .magnifier || kind == .spotlight || kind == .pixelate || kind == .blur || kind == .textBlur)
+                let pt = shouldClamp ? clampToCanvas(docPt) : docPt
                 var r = annotations[idx].rect
                 switch handle {
-                case 0: r = CGRect(x: docPt.x, y: docPt.y, width: r.maxX - docPt.x, height: r.maxY - docPt.y)
-                case 1: r = CGRect(x: r.minX, y: docPt.y, width: docPt.x - r.minX, height: r.maxY - docPt.y)
-                case 2: r = CGRect(x: docPt.x, y: r.minY, width: r.maxX - docPt.x, height: docPt.y - r.minY)
-                case 3: r = CGRect(x: r.minX, y: r.minY, width: docPt.x - r.minX, height: docPt.y - r.minY)
+                case 0: r = CGRect(x: pt.x, y: pt.y, width: r.maxX - pt.x, height: r.maxY - pt.y)
+                case 1: r = CGRect(x: r.minX, y: pt.y, width: pt.x - r.minX, height: r.maxY - pt.y)
+                case 2: r = CGRect(x: pt.x, y: r.minY, width: r.maxX - pt.x, height: pt.y - r.minY)
+                case 3: r = CGRect(x: r.minX, y: r.minY, width: pt.x - r.minX, height: pt.y - r.minY)
                 default: break
                 }
                 if r.width >= 6 && r.height >= 6 {
-                    annotations[idx].rect = r
+                    if kind == .magnifier {
+                        let s = min(r.width, r.height)
+                        r = CGRect(
+                            x: (handle == 0 || handle == 2) ? r.maxX - s : r.minX,
+                            y: (handle == 0 || handle == 1) ? r.maxY - s : r.minY,
+                            width: s,
+                            height: s
+                        )
+                    }
+                    annotations[idx].rect = shouldClamp ? clampRectInsideCanvas(r) : r
                 }
             }
         case .drawAnnotation:
@@ -1315,7 +1353,7 @@ final class CanvasView: NSView {
             if var sel = rasterSelection {
                 sel.origin.x += docPt.x - dragLastDocPt.x
                 sel.origin.y += docPt.y - dragLastDocPt.y
-                rasterSelection = sel
+                rasterSelection = clampRectInsideCanvas(sel)
                 dragLastDocPt = docPt
             }
         }
@@ -1388,7 +1426,9 @@ final class CanvasView: NSView {
                         let prev = captureUndoState()
                         annotations.append(finished)
                         selectedAnnotationID = finished.id
-                        expandCanvasToInclude(finished.boundingBox)
+                        if finished.kind == .imageOverlay {
+                            expandCanvasToInclude(finished.boundingBox)
+                        }
                         registerUndo(actionName: "Add Annotation", previousState: prev)
                         delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: finished, rasterSelection: nil)
                     }
@@ -1486,22 +1526,48 @@ final class CanvasView: NSView {
                 draft.points.append(pt)
             }
         default:
-            var dx = pt.x - dragStartDocPt.x
-            var dy = pt.y - dragStartDocPt.y
+            let shouldClamp = (draft.kind == .magnifier || draft.kind == .spotlight || draft.kind == .pixelate || draft.kind == .blur || draft.kind == .textBlur)
+            let clampedPt = shouldClamp ? clampToCanvas(pt) : pt
+            let originPt = shouldClamp ? clampToCanvas(dragStartDocPt) : dragStartDocPt
+            var dx = clampedPt.x - originPt.x
+            var dy = clampedPt.y - originPt.y
             if flags.contains(.shift) || draft.kind == .magnifier {
-                let side = max(abs(dx), abs(dy))
+                var side = max(abs(dx), abs(dy))
+                if shouldClamp {
+                    let maxX = dx >= 0 ? (canvasSize.width - originPt.x) : originPt.x
+                    let maxY = dy >= 0 ? (canvasSize.height - originPt.y) : originPt.y
+                    side = min(side, max(0, min(maxX, maxY)))
+                }
                 dx = dx >= 0 ? side : -side
                 dy = dy >= 0 ? side : -side
             }
-            let endPt = CGPoint(x: dragStartDocPt.x + dx, y: dragStartDocPt.y + dy)
+            let endPt = CGPoint(x: originPt.x + dx, y: originPt.y + dy)
             draft.rect = CGRect(
-                x: min(dragStartDocPt.x, endPt.x),
-                y: min(dragStartDocPt.y, endPt.y),
-                width: abs(endPt.x - dragStartDocPt.x),
-                height: abs(endPt.y - dragStartDocPt.y)
+                x: min(originPt.x, endPt.x),
+                y: min(originPt.y, endPt.y),
+                width: abs(endPt.x - originPt.x),
+                height: abs(endPt.y - originPt.y)
             )
         }
         draftAnnotation = draft
+    }
+
+    private func clampToCanvas(_ pt: CGPoint) -> CGPoint {
+        CGPoint(
+            x: max(0, min(canvasSize.width, pt.x)),
+            y: max(0, min(canvasSize.height, pt.y))
+        )
+    }
+
+    private func clampRectInsideCanvas(_ r: CGRect) -> CGRect {
+        let w = min(r.width, canvasSize.width)
+        let h = min(r.height, canvasSize.height)
+        return CGRect(
+            x: max(0, min(canvasSize.width - w, r.minX)),
+            y: max(0, min(canvasSize.height - h, r.minY)),
+            width: w,
+            height: h
+        )
     }
 
     private func resolveTextBlurBoxes(for draft: ZappAnnotation) {
@@ -1629,9 +1695,10 @@ final class CanvasView: NSView {
                 needsDisplay = true
                 return
             } else {
-                // Nudge selected annotation 1px
-                let dx: CGFloat = code == kVK_LeftArrow ? -1 : (code == kVK_RightArrow ? 1 : 0)
-                let dy: CGFloat = code == kVK_UpArrow ? -1 : (code == kVK_DownArrow ? 1 : 0)
+                // Nudge selected annotation (1px, or 10px with Shift)
+                let step: CGFloat = flags.contains(.shift) ? 10 : 1
+                let dx: CGFloat = code == kVK_LeftArrow ? -step : (code == kVK_RightArrow ? step : 0)
+                let dy: CGFloat = code == kVK_UpArrow ? -step : (code == kVK_DownArrow ? step : 0)
                 updateSelectedAnnotation { $0.translate(dx: dx, dy: dy) }
                 return
             }
@@ -1905,7 +1972,7 @@ final class CanvasView: NSView {
         ctx.clip(to: bounds)
 
         // Workspace backdrop
-        ctx.setFillColor(NSColor(calibratedWhite: 0.12, alpha: 1.0).cgColor)
+        ctx.setFillColor(NSColor(calibratedWhite: 0.105, alpha: 1.0).cgColor)
         ctx.fill(bounds)
 
         let origin = effectiveContentOrigin()
@@ -1945,19 +2012,17 @@ final class CanvasView: NSView {
         let cardCornerView = min(max(0, backdrop.cornerRadius * zoomScale), maxViewR)
         let cardPathView = CGPath(roundedRect: fullCardRect, cornerWidth: cardCornerView, cornerHeight: cardCornerView, transform: nil)
 
-        // Draw smooth outer drop shadow when shadowRadius > 0 (unless image already carries its own transparent window shadow)
-        if backdrop.shadowRadius > 0 && (!baseImageHasTransparentCorners || backdrop.enabled || backdrop.showWindowChrome) {
-            ctx.saveGState()
+        // Transparency layer casts shadow directly from the actual alpha silhouette (zero black boxes behind transparent regions)
+        let useCardShadow = backdrop.shadowRadius > 0 && (!baseImageHasTransparentCorners || backdrop.enabled || backdrop.showWindowChrome)
+        ctx.saveGState()
+        if useCardShadow {
             ctx.setShadow(
                 offset: CGSize(width: 0, height: -backdrop.shadowRadius * 0.35 * zoomScale),
                 blur: backdrop.shadowRadius * zoomScale,
                 color: NSColor.black.withAlphaComponent(backdrop.shadowOpacity).cgColor
             )
-            ctx.addPath(cardPathView)
-            ctx.setFillColor(NSColor.black.cgColor)
-            ctx.fillPath()
-            ctx.restoreGState()
         }
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
 
         if backdrop.showWindowChrome {
             let barRect = CGRect(x: origin.x, y: origin.y - chromeH, width: canvasSize.width * zoomScale, height: chromeH)
@@ -2020,16 +2085,12 @@ final class CanvasView: NSView {
             ctx.restoreGState()
         }
 
-        // Document coordinate transform
+        // Draw base image clipped uniformly inside the same card layer
         ctx.saveGState()
         ctx.translateBy(x: origin.x, y: origin.y)
         ctx.scaleBy(x: zoomScale, y: zoomScale)
         ctx.interpolationQuality = zoomScale >= 2.0 ? .none : .high
 
-        // Draw base image clipped uniformly to the unified card:
-        // - If macOS Window Chrome is on, top stays sharp/flush against chrome bar and ONLY bottom corners round
-        // - Otherwise all 4 corners round equally unless image already has transparent outer margins
-        ctx.saveGState()
         if backdrop.showWindowChrome {
             let unifiedDocRect = CGRect(x: 0, y: -rawChromeH, width: canvasSize.width, height: canvasSize.height + rawChromeH)
             let r = min(max(0, backdrop.cornerRadius), min(unifiedDocRect.width, unifiedDocRect.height) / 2)
@@ -2054,6 +2115,15 @@ final class CanvasView: NSView {
         }
         ctx.draw(displayBase, in: CGRect(origin: .zero, size: imageSize))
         ctx.restoreGState()
+
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
+
+        // Document coordinate transform for sharp annotations & overlays
+        ctx.saveGState()
+        ctx.translateBy(x: origin.x, y: origin.y)
+        ctx.scaleBy(x: zoomScale, y: zoomScale)
+        ctx.interpolationQuality = zoomScale >= 2.0 ? .none : .high
 
         // Draw all committed annotations + live draft
         var toDraw = annotations.sorted { $0.zBucket < $1.zBucket }
