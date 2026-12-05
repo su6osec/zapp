@@ -125,6 +125,8 @@ private struct VideoTrimmerView: View {
     @State private var resolutionText: String = ""
     @State private var fileSizeText: String = ""
     @State private var timeObserverToken: Any?
+    @State private var endObserverToken: Any?
+    @State private var isSeekingToLoop: Bool = false
 
     private let speeds: [Double] = [0.5, 1.0, 1.25, 1.5, 2.0]
 
@@ -470,20 +472,47 @@ private struct VideoTrimmerView: View {
     }
 
     private func installTimeObserver() {
+        player.actionAtItemEnd = .pause
         let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { time in
             let sec = CMTimeGetSeconds(time)
             guard sec.isFinite else { return }
-            currentSeconds = sec
-            if isPlaying && sec >= endSeconds {
-                if loopRange {
-                    seek(to: startSeconds)
+            if !isSeekingToLoop {
+                currentSeconds = sec
+            }
+            if isPlaying && !isSeekingToLoop && sec >= endSeconds - 0.03 {
+                handleReachedEnd()
+            }
+        }
+        if let item = player.currentItem {
+            endObserverToken = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification,
+                object: item,
+                queue: .main
+            ) { _ in
+                handleReachedEnd()
+            }
+        }
+    }
+
+    private func handleReachedEnd() {
+        guard isPlaying, !isSeekingToLoop else { return }
+        if loopRange {
+            isSeekingToLoop = true
+            let target = CMTime(seconds: max(0, startSeconds), preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+                DispatchQueue.main.async {
+                    isSeekingToLoop = false
+                    guard finished, isPlaying else { return }
+                    currentSeconds = startSeconds
+                    player.isMuted = muteAudio
                     player.playImmediately(atRate: Float(playbackSpeed))
-                } else {
-                    pausePlayback()
-                    seek(to: startSeconds)
                 }
             }
+        } else {
+            pausePlayback()
+            seek(to: startSeconds)
+            currentSeconds = startSeconds
         }
     }
 
@@ -493,18 +522,32 @@ private struct VideoTrimmerView: View {
             player.removeTimeObserver(token)
             timeObserverToken = nil
         }
+        if let endObserverToken {
+            NotificationCenter.default.removeObserver(endObserverToken)
+            self.endObserverToken = nil
+        }
     }
 
     private func togglePlay() {
         if isPlaying {
             pausePlayback()
         } else {
-            if currentSeconds < startSeconds || currentSeconds >= endSeconds - 0.05 {
-                seek(to: startSeconds)
-            }
             player.isMuted = muteAudio
-            player.playImmediately(atRate: Float(playbackSpeed))
             isPlaying = true
+            if currentSeconds < startSeconds || currentSeconds >= endSeconds - 0.05 {
+                isSeekingToLoop = true
+                let target = CMTime(seconds: max(0, startSeconds), preferredTimescale: 600)
+                player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+                    DispatchQueue.main.async {
+                        isSeekingToLoop = false
+                        guard finished, isPlaying else { return }
+                        currentSeconds = startSeconds
+                        player.playImmediately(atRate: Float(playbackSpeed))
+                    }
+                }
+            } else {
+                player.playImmediately(atRate: Float(playbackSpeed))
+            }
         }
     }
 
