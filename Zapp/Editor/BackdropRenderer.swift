@@ -919,7 +919,32 @@ enum BackdropRenderer {
         return cgImage.cropping(to: crop)
     }
 
-    /// Slices out a middle horizontal or vertical band and joins the halves either seamlessly (0px)
+    /// Cuts out ONLY the exact selected rectangular area cleanly to transparent while keeping surrounding pixels untouched.
+    static func cutArea(in cgImage: CGImage, rect: CGRect) -> CGImage? {
+        let w = cgImage.width
+        let h = cgImage.height
+        let imgBounds = CGRect(x: 0, y: 0, width: w, height: h)
+        let clamped = rect.standardized.intersection(imgBounds)
+        guard clamped.width >= 2, clamped.height >= 2,
+              let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.clear(imgBounds)
+        ctx.draw(cgImage, in: imgBounds)
+        let clearMinX = floor(clamped.minX)
+        let clearMaxX = ceil(clamped.maxX)
+        let clearTopY = floor(clamped.minY)
+        let clearBotY = ceil(clamped.maxY)
+        let cgClearRect = CGRect(
+            x: clearMinX,
+            y: CGFloat(h) - clearBotY,
+            width: max(1, clearMaxX - clearMinX),
+            height: max(1, clearBotY - clearTopY)
+        )
+        ctx.clear(cgClearRect)
+        return ctx.makeImage()
+    }
+
+    /// Slices out a middle or edge horizontal/vertical band and joins remaining halves either seamlessly (0px)
     /// or with a clean translucent zig-zag tear seam that preserves rounded/transparent window edges.
     static func sliceCutout(
         in cgImage: CGImage,
@@ -929,32 +954,34 @@ enum BackdropRenderer {
     ) -> CGImage? {
         let w = cgImage.width
         let h = cgImage.height
-        let seamH = seamlessJoin ? 0 : 14
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
 
         if isHorizontalStrip {
-            let cutTop = max(4, min(h - 12, Int(round(stripRect.minY))))
-            let cutBot = max(cutTop + 6, min(h - 4, Int(round(stripRect.maxY))))
+            let cutTop = max(0, min(h - 6, Int(round(stripRect.minY))))
+            let cutBot = max(cutTop + 4, min(h, Int(round(stripRect.maxY))))
             let topH = cutTop
             let botH = h - cutBot
+            let showSeam = !seamlessJoin && topH > 0 && botH > 0
+            let seamH = showSeam ? 14 : 0
             let outH = topH + seamH + botH
             guard outH >= 8,
                   let ctx = CGContext(data: nil, width: w, height: outH, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
 
             ctx.clear(CGRect(x: 0, y: 0, width: w, height: outH))
 
-            if let topCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: w, height: topH)) {
+            if topH > 0, let topCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: w, height: topH)) {
                 ctx.draw(topCrop, in: CGRect(x: 0, y: botH + seamH, width: w, height: topH))
             }
-            if let botCrop = cgImage.cropping(to: CGRect(x: 0, y: cutBot, width: w, height: botH)) {
+            if botH > 0, let botCrop = cgImage.cropping(to: CGRect(x: 0, y: cutBot, width: w, height: botH)) {
                 ctx.draw(botCrop, in: CGRect(x: 0, y: 0, width: w, height: botH))
             }
 
-            if !seamlessJoin {
+            if showSeam {
                 // Draw subtle torn seam only across opaque content bounds so transparent margins stay clear
-                let opaqueSpan = opaqueHorizontalSpan(in: cgImage, nearRow: min(h - 1, cutTop))
-                let seamMinX = CGFloat(opaqueSpan.minX)
-                let seamMaxX = CGFloat(opaqueSpan.maxX)
+                let spanA = opaqueHorizontalSpan(in: cgImage, nearRow: max(0, cutTop - 1))
+                let spanB = opaqueHorizontalSpan(in: cgImage, nearRow: min(h - 1, cutBot))
+                let seamMinX = CGFloat(min(spanA.minX, spanB.minX))
+                let seamMaxX = CGFloat(max(spanA.maxX, spanB.maxX))
                 let midY = CGFloat(botH) + CGFloat(seamH) / 2
                 let bandRect = CGRect(x: seamMinX, y: CGFloat(botH), width: max(1, seamMaxX - seamMinX), height: CGFloat(seamH))
                 ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.85).cgColor)
@@ -975,29 +1002,32 @@ enum BackdropRenderer {
             }
             return ctx.makeImage()
         } else {
-            let cutLeft = max(4, min(w - 12, Int(round(stripRect.minX))))
-            let cutRight = max(cutLeft + 6, min(w - 4, Int(round(stripRect.maxX))))
+            let cutLeft = max(0, min(w - 6, Int(round(stripRect.minX))))
+            let cutRight = max(cutLeft + 4, min(w, Int(round(stripRect.maxX))))
             let leftW = cutLeft
             let rightW = w - cutRight
-            let outW = leftW + seamH + rightW
+            let showSeam = !seamlessJoin && leftW > 0 && rightW > 0
+            let seamW = showSeam ? 14 : 0
+            let outW = leftW + seamW + rightW
             guard outW >= 8,
                   let ctx = CGContext(data: nil, width: outW, height: h, bitsPerComponent: 8, bytesPerRow: outW * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
 
             ctx.clear(CGRect(x: 0, y: 0, width: outW, height: h))
 
-            if let leftCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: leftW, height: h)) {
+            if leftW > 0, let leftCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: leftW, height: h)) {
                 ctx.draw(leftCrop, in: CGRect(x: 0, y: 0, width: leftW, height: h))
             }
-            if let rightCrop = cgImage.cropping(to: CGRect(x: cutRight, y: 0, width: rightW, height: h)) {
-                ctx.draw(rightCrop, in: CGRect(x: leftW + seamH, y: 0, width: rightW, height: h))
+            if rightW > 0, let rightCrop = cgImage.cropping(to: CGRect(x: cutRight, y: 0, width: rightW, height: h)) {
+                ctx.draw(rightCrop, in: CGRect(x: leftW + seamW, y: 0, width: rightW, height: h))
             }
 
-            if !seamlessJoin {
-                let opaqueSpan = opaqueVerticalSpan(in: cgImage, nearCol: min(w - 1, cutLeft))
-                let seamMinY = CGFloat(h - opaqueSpan.maxY)
-                let seamMaxY = CGFloat(h - opaqueSpan.minY)
-                let midX = CGFloat(leftW) + CGFloat(seamH) / 2
-                let bandRect = CGRect(x: CGFloat(leftW), y: seamMinY, width: CGFloat(seamH), height: max(1, seamMaxY - seamMinY))
+            if showSeam {
+                let spanA = opaqueVerticalSpan(in: cgImage, nearCol: max(0, cutLeft - 1))
+                let spanB = opaqueVerticalSpan(in: cgImage, nearCol: min(w - 1, cutRight))
+                let seamMinY = CGFloat(h - max(spanA.maxY, spanB.maxY))
+                let seamMaxY = CGFloat(h - min(spanA.minY, spanB.minY))
+                let midX = CGFloat(leftW) + CGFloat(seamW) / 2
+                let bandRect = CGRect(x: CGFloat(leftW), y: seamMinY, width: CGFloat(seamW), height: max(1, seamMaxY - seamMinY))
                 ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.85).cgColor)
                 ctx.fill(bandRect)
 

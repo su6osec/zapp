@@ -771,25 +771,43 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         }
         if activeTool == .sliceCutout {
             let dirSeg = NSSegmentedControl(
-                labels: ["Auto", "Horiz Row", "Vert Col"],
+                labels: ["Cut Area", "Horiz Band", "Vert Band"],
                 trackingMode: .selectOne,
                 target: self,
                 action: #selector(ctxSliceDirectionChanged(_:))
             )
             dirSeg.controlSize = .small
-            dirSeg.selectedSegment = canvasView.sliceDirection == .auto ? 0 : (canvasView.sliceDirection == .horizontal ? 1 : 2)
+            dirSeg.selectedSegment = canvasView.sliceDirection == .area ? 0 : (canvasView.sliceDirection == .horizontal ? 1 : 2)
+            contextAreaStack.addArrangedSubview(dirSeg)
 
-            let seamSeg = NSSegmentedControl(
-                labels: ["Torn Seam", "Clean Join"],
-                trackingMode: .selectOne,
-                target: self,
-                action: #selector(ctxSliceSeamChanged(_:))
-            )
-            seamSeg.controlSize = .small
-            seamSeg.selectedSegment = canvasView.sliceSeamlessJoin ? 1 : 0
+            if canvasView.sliceDirection != .area {
+                let seamSeg = NSSegmentedControl(
+                    labels: ["Clean Join", "Torn Seam"],
+                    trackingMode: .selectOne,
+                    target: self,
+                    action: #selector(ctxSliceSeamChanged(_:))
+                )
+                seamSeg.controlSize = .small
+                seamSeg.selectedSegment = canvasView.sliceSeamlessJoin ? 0 : 1
+                contextAreaStack.addArrangedSubview(seamSeg)
+            }
 
-            let hint = makeContextLabel("Drag vertically to cut rows, horizontally to cut columns")
-            for v in [dirSeg, seamSeg, hint] { contextAreaStack.addArrangedSubview(v) }
+            if canvasView.hasActiveSliceSelection {
+                let cutBtn = ToolbarPillButton(title: "Cut ↵", symbolName: "scissors", isAccent: true, height: 23)
+                cutBtn.toolTip = "Cut selected region now (Return / Delete / Double-click)"
+                cutBtn.target = self
+                cutBtn.action = #selector(ctxCommitSliceCutout)
+
+                let clearBtn = ToolbarPillButton(title: "Clear", symbolName: nil, isAccent: false, height: 23)
+                clearBtn.toolTip = "Clear cut selection (Esc)"
+                clearBtn.target = self
+                clearBtn.action = #selector(ctxClearSliceSelection)
+
+                contextAreaStack.addArrangedSubview(cutBtn)
+                contextAreaStack.addArrangedSubview(clearBtn)
+            } else {
+                contextAreaStack.addArrangedSubview(makeContextLabel("Drag to select any area, adjust handles, then Cut"))
+            }
             return
         }
         if activeTool == .ruler {
@@ -957,11 +975,20 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     @objc private func ctxResetSteps() { canvasView.resetStepCounter() }
 
     @objc private func ctxSliceDirectionChanged(_ sender: NSSegmentedControl) {
-        canvasView.sliceDirection = sender.selectedSegment == 1 ? .horizontal : (sender.selectedSegment == 2 ? .vertical : .auto)
+        canvasView.sliceDirection = sender.selectedSegment == 0 ? .area : (sender.selectedSegment == 1 ? .horizontal : .vertical)
+        rebuildContextBar()
     }
 
     @objc private func ctxSliceSeamChanged(_ sender: NSSegmentedControl) {
-        canvasView.sliceSeamlessJoin = (sender.selectedSegment == 1)
+        canvasView.sliceSeamlessJoin = (sender.selectedSegment == 0)
+    }
+
+    @objc private func ctxCommitSliceCutout() {
+        canvasView.commitSliceCutout()
+    }
+
+    @objc private func ctxClearSliceSelection() {
+        canvasView.clearSliceSelection()
     }
 
     @objc private func ctxRedactModeChanged(_ sender: NSSegmentedControl) {
@@ -1329,6 +1356,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         if let pop = activePopover, pop.isShown {
             pop.close()
             activePopover = nil
+            return
+        }
+        if canvasView.hasActiveSliceSelection {
+            canvasView.clearSliceSelection()
             return
         }
         switch AppSettings.shared.escBehavior {

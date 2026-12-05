@@ -59,6 +59,9 @@ final class CanvasView: NSView {
                 rasterSelection = nil
                 contrastReport = nil
             }
+            if oldValue != currentTool && currentTool != .sliceCutout {
+                sliceStripRect = nil
+            }
             window?.invalidateCursorRects(for: self)
             needsDisplay = true
             delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: rasterSelection)
@@ -82,8 +85,15 @@ final class CanvasView: NSView {
     var penVariableWidth: Bool = true
     var penSmoothness: Int = 2
     var highlighterCap: HighlighterCapStyle = .round
-    var sliceDirection: SliceDirectionMode = .auto
-    var sliceSeamlessJoin: Bool = false
+    var sliceDirection: SliceDirectionMode = .area {
+        didSet {
+            needsDisplay = true
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: rasterSelection)
+        }
+    }
+    var sliceSeamlessJoin: Bool = true {
+        didSet { needsDisplay = true }
+    }
 
     var selectedAnnotation: ZappAnnotation? {
         selectedAnnotationID.flatMap { id in annotations.first(where: { $0.id == id }) }
@@ -132,6 +142,8 @@ final class CanvasView: NSView {
     private var isOptDGuideHeld = false
     private var zRubberBandRect: CGRect?
     private var sliceStripRect: CGRect?
+    var hasActiveSliceSelection: Bool { sliceStripRect != nil }
+    var activeSliceRect: CGRect? { sliceStripRect }
 
     // Ruler & Guides
     private var cursorDocPt: CGPoint = .zero
@@ -161,6 +173,8 @@ final class CanvasView: NSView {
         case drawRasterSelection
         case moveRasterSelection
         case drawSliceCutout
+        case moveSliceSelection
+        case resizeSliceHandle(Int)
         case rubberBandZoom
         case panCanvas
     }
@@ -450,7 +464,7 @@ final class CanvasView: NSView {
     }
 
     private func activeFocusRect() -> CGRect? {
-        if let r = rasterSelection { return r }
+        if let r = rasterSelection ?? sliceStripRect { return r }
         if let id = selectedAnnotationID, let ann = annotations.first(where: { $0.id == id }) {
             return ann.boundingBox
         }
@@ -499,17 +513,51 @@ final class CanvasView: NSView {
         ToastHUD.shared.show(message: "Whitespace Trimmed", symbol: "crop")
     }
 
-    func shouldCutHorizontalBand(for rect: CGRect) -> Bool {
+    func slicePreviewHighlightRect(for strip: CGRect) -> CGRect {
         switch sliceDirection {
-        case .horizontal: return true
-        case .vertical: return false
-        case .auto: return rect.height >= rect.width
+        case .area:
+            return strip
+        case .horizontal:
+            return CGRect(x: 0, y: strip.minY, width: canvasSize.width, height: strip.height)
+        case .vertical:
+            return CGRect(x: strip.minX, y: 0, width: strip.width, height: canvasSize.height)
         }
+    }
+
+    func clearSliceSelection() {
+        sliceStripRect = nil
+        needsDisplay = true
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: rasterSelection)
+    }
+
+    func commitSliceCutout() {
+        guard let strip = sliceStripRect else { return }
+        applySliceCutout(stripRect: strip)
     }
 
     func applySliceCutout(stripRect: CGRect) {
         let localRect = stripRect.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y)
-        let isHorizontalStrip = shouldCutHorizontalBand(for: localRect)
+        if sliceDirection == .area {
+            guard localRect.width >= 4, localRect.height >= 4,
+                  let cutImg = BackdropRenderer.cutArea(in: baseImage, rect: localRect) else { return }
+            let prev = captureUndoState()
+            baseImage = cutImg
+            cachedBuffer = BitmapBuffer(cgImage: baseImage)
+            annotations = annotations.filter { ann in
+                let box = ann.boundingBox
+                return !(box.minX >= stripRect.minX && box.maxX <= stripRect.maxX &&
+                         box.minY >= stripRect.minY && box.maxY <= stripRect.maxY)
+            }
+            sliceStripRect = nil
+            rasterSelection = nil
+            registerUndo(actionName: "Cut Area", previousState: prev)
+            needsDisplay = true
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: nil)
+            ToastHUD.shared.show(message: "Area Cut Out", symbol: "scissors")
+            return
+        }
+
+        let isHorizontalStrip = (sliceDirection == .horizontal)
         guard let sliced = BackdropRenderer.sliceCutout(
             in: baseImage,
             stripRect: localRect,
@@ -531,7 +579,6 @@ final class CanvasView: NSView {
             annotations = annotations.compactMap {
                 var copy = $0
                 let box = copy.boundingBox
-                // Drop annotations wholly inside the removed slice
                 if box.minY >= cutMinY && box.maxY <= cutMaxY { return nil }
                 if box.midY > cutMaxY || box.midY > localRect.midY {
                     copy.translate(dx: 0, dy: deltaH)
@@ -552,9 +599,11 @@ final class CanvasView: NSView {
                 return copy
             }
         }
+        sliceStripRect = nil
         rasterSelection = nil
         registerUndo(actionName: "Slice Cutout", previousState: prev)
         zoomFitWindow()
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: selectedAnnotation, rasterSelection: nil)
         ToastHUD.shared.show(message: "Section Sliced Out", symbol: "scissors")
     }
 
@@ -611,6 +660,7 @@ final class CanvasView: NSView {
         annotations.removeAll()
         selectedAnnotationID = nil
         rasterSelection = nil
+        sliceStripRect = nil
         contrastReport = nil
         stepCounterNext = 1
         var freshBackdrop = BackdropConfig()
@@ -1255,9 +1305,30 @@ final class CanvasView: NSView {
         }
 
         if activeTool == .sliceCutout {
+            if let existing = sliceStripRect {
+                if let hIdx = hitTestSliceHandle(docPt, strip: existing) {
+                    dragMode = .resizeSliceHandle(hIdx)
+                    dragInitialRect = existing
+                    dragStartDocPt = docPt
+                    return
+                }
+                let previewRect = slicePreviewHighlightRect(for: existing)
+                if previewRect.contains(docPt) {
+                    if event.clickCount == 2 {
+                        commitSliceCutout()
+                        return
+                    }
+                    dragMode = .moveSliceSelection
+                    dragInitialRect = existing
+                    dragStartDocPt = docPt
+                    dragLastDocPt = docPt
+                    return
+                }
+            }
+            let start = clampToCanvas(docPt)
             dragMode = .drawSliceCutout
-            dragStartDocPt = docPt
-            sliceStripRect = CGRect(origin: docPt, size: .zero)
+            dragStartDocPt = start
+            sliceStripRect = CGRect(origin: start, size: .zero)
             needsDisplay = true
             return
         }
@@ -1383,13 +1454,46 @@ final class CanvasView: NSView {
                 height: abs(clamped.y - dragStartDocPt.y)
             )
         case .drawSliceCutout:
+            let originPt = clampToCanvas(dragStartDocPt)
             let clamped = clampToCanvas(docPt)
             sliceStripRect = CGRect(
-                x: min(dragStartDocPt.x, clamped.x),
-                y: min(dragStartDocPt.y, clamped.y),
-                width: max(4, abs(clamped.x - dragStartDocPt.x)),
-                height: max(4, abs(clamped.y - dragStartDocPt.y))
+                x: min(originPt.x, clamped.x),
+                y: min(originPt.y, clamped.y),
+                width: abs(clamped.x - originPt.x),
+                height: abs(clamped.y - originPt.y)
             )
+            notifyInspector()
+        case .moveSliceSelection:
+            if var strip = sliceStripRect {
+                strip.origin.x += docPt.x - dragLastDocPt.x
+                strip.origin.y += docPt.y - dragLastDocPt.y
+                sliceStripRect = clampRectInsideCanvas(strip)
+                dragLastDocPt = docPt
+                notifyInspector()
+            }
+        case .resizeSliceHandle(let handle):
+            guard let existing = sliceStripRect else { break }
+            let pt = clampToCanvas(docPt)
+            let minSide: CGFloat = 6
+            var minX = existing.minX
+            var maxX = existing.maxX
+            var minY = existing.minY
+            var maxY = existing.maxY
+            // 0:NW 1:NE 2:SW 3:SE 4:N 5:S 6:W 7:E
+            if handle == 0 || handle == 2 || handle == 6 {
+                minX = min(pt.x, maxX - minSide)
+            }
+            if handle == 1 || handle == 3 || handle == 7 {
+                maxX = max(pt.x, minX + minSide)
+            }
+            if handle == 0 || handle == 1 || handle == 4 {
+                minY = min(pt.y, maxY - minSide)
+            }
+            if handle == 2 || handle == 3 || handle == 5 {
+                maxY = max(pt.y, minY + minSide)
+            }
+            sliceStripRect = CGRect(x: minX, y: minY, width: max(minSide, maxX - minX), height: max(minSide, maxY - minY))
+            notifyInspector()
         case .moveAnnotation:
             guard let id = selectedAnnotationID,
                   let idx = annotations.firstIndex(where: { $0.id == id }) else { break }
@@ -1479,10 +1583,35 @@ final class CanvasView: NSView {
             }
             delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: rasterSelection)
         case .drawSliceCutout:
-            if let strip = sliceStripRect, strip.width >= 10 || strip.height >= 10 {
-                applySliceCutout(stripRect: strip)
+            if var strip = sliceStripRect {
+                let isValid: Bool
+                switch sliceDirection {
+                case .area:
+                    isValid = strip.width >= 6 && strip.height >= 6
+                case .horizontal:
+                    isValid = strip.height >= 6
+                    if isValid && strip.width < 12 {
+                        strip.origin.x = max(0, min(canvasSize.width - 12, strip.origin.x))
+                        strip.size.width = min(canvasSize.width - strip.origin.x, 12)
+                        sliceStripRect = strip
+                    }
+                case .vertical:
+                    isValid = strip.width >= 6
+                    if isValid && strip.height < 12 {
+                        strip.origin.y = max(0, min(canvasSize.height - 12, strip.origin.y))
+                        strip.size.height = min(canvasSize.height - strip.origin.y, 12)
+                        sliceStripRect = strip
+                    }
+                }
+                if !isValid {
+                    sliceStripRect = nil
+                }
             }
-            sliceStripRect = nil
+            notifyInspector()
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: nil)
+        case .moveSliceSelection, .resizeSliceHandle:
+            notifyInspector()
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: nil)
         case .moveAnnotation, .resizeHandle, .moveControlPoint, .moveTailTarget:
             if let initial = dragInitialAnnotation,
                let selID = selectedAnnotationID,
@@ -1822,14 +1951,24 @@ final class CanvasView: NSView {
             }
         }
 
-        // Enter -> Crop to raster selection
-        if (code == kVK_Return || code == kVK_ANSI_KeypadEnter), rasterSelection != nil {
-            applyCropToSelection()
-            return
+        // Enter -> Commit slice cutout OR Crop to raster selection
+        if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
+            if currentTool == .sliceCutout, sliceStripRect != nil {
+                commitSliceCutout()
+                return
+            }
+            if rasterSelection != nil {
+                applyCropToSelection()
+                return
+            }
         }
 
-        // Delete / Backspace -> Delete annotation or Object Removal
+        // Delete / Backspace -> Commit slice cutout, delete annotation, or Object Removal
         if code == kVK_Delete || code == kVK_ForwardDelete {
+            if currentTool == .sliceCutout, sliceStripRect != nil {
+                commitSliceCutout()
+                return
+            }
             deleteSelectionOrObject()
             return
         }
@@ -2028,7 +2167,7 @@ final class CanvasView: NSView {
             pixelColor: pixelInfoAtCursor(),
             cursorPos: cursorDocPt,
             zoom: zoomScale,
-            selectionRect: rasterSelection
+            selectionRect: rasterSelection ?? sliceStripRect
         )
     }
 
@@ -2060,6 +2199,29 @@ final class CanvasView: NSView {
             if hypot(pt.x - c.x, pt.y - c.y) <= tol { return i }
         }
         return nil
+    }
+
+    private func hitTestSliceHandle(_ pt: CGPoint, strip: CGRect) -> Int? {
+        let tol = 10.0 / zoomScale
+        switch sliceDirection {
+        case .horizontal:
+            guard pt.x >= -tol && pt.x <= canvasSize.width + tol else { return nil }
+            if abs(pt.y - strip.minY) <= tol { return 4 }
+            if abs(pt.y - strip.maxY) <= tol { return 5 }
+            return nil
+        case .vertical:
+            guard pt.y >= -tol && pt.y <= canvasSize.height + tol else { return nil }
+            if abs(pt.x - strip.minX) <= tol { return 6 }
+            if abs(pt.x - strip.maxX) <= tol { return 7 }
+            return nil
+        case .area:
+            if let corner = hitTestHandle(pt, rect: strip) { return corner }
+            if abs(pt.y - strip.minY) <= tol && pt.x >= strip.minX - tol && pt.x <= strip.maxX + tol { return 4 }
+            if abs(pt.y - strip.maxY) <= tol && pt.x >= strip.minX - tol && pt.x <= strip.maxX + tol { return 5 }
+            if abs(pt.x - strip.minX) <= tol && pt.y >= strip.minY - tol && pt.y <= strip.maxY + tol { return 6 }
+            if abs(pt.x - strip.maxX) <= tol && pt.y >= strip.minY - tol && pt.y <= strip.maxY + tol { return 7 }
+            return nil
+        }
     }
 
     // MARK: - Drawing
@@ -2285,19 +2447,68 @@ final class CanvasView: NSView {
             ctx.setLineDash(phase: 0, lengths: [])
         }
 
-        // Slice Cutout strip preview (uses exact same direction logic as applySliceCutout)
+        // Slice Cutout interactive area / strip preview with adjustable handles
         if let strip = sliceStripRect {
-            let isHoriz = shouldCutHorizontalBand(for: strip)
-            let highlight = isHoriz
-                ? CGRect(x: 0, y: strip.minY, width: canvasSize.width, height: strip.height)
-                : CGRect(x: strip.minX, y: 0, width: strip.width, height: canvasSize.height)
-            ctx.setFillColor(NSColor.systemRed.withAlphaComponent(0.32).cgColor)
+            let highlight = slicePreviewHighlightRect(for: strip)
+            ctx.setFillColor(NSColor.systemRed.withAlphaComponent(0.28).cgColor)
             ctx.fill(highlight)
-            ctx.setStrokeColor(NSColor.systemRed.cgColor)
+
+            // Crisp dual-contrast border
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.92).cgColor)
             ctx.setLineWidth(1.5 / zoomScale)
             ctx.stroke(highlight)
-            let badgeText = isHoriz ? "Cut −\(Int(round(strip.height)))px height" : "Cut −\(Int(round(strip.width)))px width"
-            drawCanvasBadge(text: badgeText, at: CGPoint(x: highlight.minX + 12 / zoomScale, y: highlight.midY - 12 / zoomScale), in: ctx)
+            ctx.setStrokeColor(NSColor.systemRed.cgColor)
+            ctx.setLineWidth(1.5 / zoomScale)
+            ctx.setLineDash(phase: 0, lengths: [6 / zoomScale, 4 / zoomScale])
+            ctx.stroke(highlight)
+            ctx.setLineDash(phase: 0, lengths: [])
+
+            // Edge/corner drag grips so user can fine-tune independently before cutting
+            let gripSize = 8.0 / zoomScale
+            var grips: [CGPoint] = []
+            switch sliceDirection {
+            case .horizontal:
+                grips = [
+                    CGPoint(x: highlight.midX, y: highlight.minY),
+                    CGPoint(x: highlight.midX, y: highlight.maxY)
+                ]
+            case .vertical:
+                grips = [
+                    CGPoint(x: highlight.minX, y: highlight.midY),
+                    CGPoint(x: highlight.maxX, y: highlight.midY)
+                ]
+            case .area:
+                grips = [
+                    CGPoint(x: highlight.minX, y: highlight.minY),
+                    CGPoint(x: highlight.maxX, y: highlight.minY),
+                    CGPoint(x: highlight.minX, y: highlight.maxY),
+                    CGPoint(x: highlight.maxX, y: highlight.maxY),
+                    CGPoint(x: highlight.midX, y: highlight.minY),
+                    CGPoint(x: highlight.midX, y: highlight.maxY),
+                    CGPoint(x: highlight.minX, y: highlight.midY),
+                    CGPoint(x: highlight.maxX, y: highlight.midY)
+                ]
+            }
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.setStrokeColor(NSColor.systemRed.cgColor)
+            ctx.setLineWidth(1.4 / zoomScale)
+            for g in grips {
+                let gr = CGRect(x: g.x - gripSize / 2, y: g.y - gripSize / 2, width: gripSize, height: gripSize)
+                ctx.fillEllipse(in: gr)
+                ctx.strokeEllipse(in: gr)
+            }
+
+            let badgeText: String
+            switch sliceDirection {
+            case .area:
+                badgeText = "Cut Area • \(Int(round(strip.width)))×\(Int(round(strip.height)))px • Press ↵ to Cut"
+            case .horizontal:
+                badgeText = "Cut Horiz Band • \(Int(round(strip.height)))px tall • Press ↵ to Cut"
+            case .vertical:
+                badgeText = "Cut Vert Band • \(Int(round(strip.width)))px wide • Press ↵ to Cut"
+            }
+            let badgeY = max(6 / zoomScale, highlight.minY - 26 / zoomScale)
+            drawCanvasBadge(text: badgeText, at: CGPoint(x: highlight.minX + 10 / zoomScale, y: badgeY), in: ctx)
         }
 
         // Screen Ruler Preview

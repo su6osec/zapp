@@ -69,7 +69,7 @@ enum EditorTool: String, CaseIterable, Codable, Identifiable {
     var tooltip: String {
         switch self {
         case .select: return "Crop & Select (V) — Drag to crop, copy, pixelate, or erase an area; click annotations to move & resize"
-        case .sliceCutout: return "Slice Cutout — Drag across extra rows or columns to remove middle whitespace cleanly"
+        case .sliceCutout: return "Slice & Cutout — Freely select any area, row band, or column band, adjust edges, and cut cleanly"
         case .arrow: return "Arrow (A) — Point at UI elements (hold ⇧ to snap 45°, drag yellow midpoint to curve)"
         case .rectangle: return "Rectangle (R) — Draw highlight frames (hold ⇧ for square)"
         case .oval: return "Oval (O) — Circle buttons or icons (hold ⇧ for circle)"
@@ -143,7 +143,7 @@ enum HighlighterCapStyle: String, Codable, CaseIterable {
 }
 
 enum SliceDirectionMode: String, Codable, CaseIterable {
-    case auto
+    case area
     case horizontal
     case vertical
 }
