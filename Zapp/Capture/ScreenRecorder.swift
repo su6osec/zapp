@@ -340,7 +340,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
                         let targetScreen = NSScreen.screens.first(where: {
                             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == displayID
                         }) ?? NSScreen.main
-                        WebcamBubbleController.shared.show(near: regionRect, screen: targetScreen)
+                        WebcamBubbleController.shared.show(near: regionRect, screen: targetScreen, forceTopCenter: true)
                     } else {
                         self.showedWebcamForRecording = false
                     }
@@ -418,7 +418,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
             if WebcamBubbleController.shared.isVisible {
                 WebcamBubbleController.shared.hide()
             } else {
-                WebcamBubbleController.shared.show(near: currentRegionRect, screen: currentScreen)
+                WebcamBubbleController.shared.show(near: currentRegionRect, screen: currentScreen, forceTopCenter: true)
             }
         }
         NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)

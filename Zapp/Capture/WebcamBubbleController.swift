@@ -229,7 +229,22 @@ final class WebcamBubbleController {
         return session.devices
     }
 
-    func show(near regionRect: CGRect? = nil, screen: NSScreen? = nil) {
+    static func topCenterOrigin(for size: CGSize, on screen: NSScreen) -> CGPoint {
+        let topAnchorY: CGFloat
+        if #available(macOS 12.0, *) {
+            topAnchorY = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
+        } else {
+            topAnchorY = screen.visibleFrame.maxY
+        }
+        let topMargin: CGFloat = 10
+        let rawY = topAnchorY - size.height - topMargin
+        let y = max(screen.visibleFrame.minY + 12, rawY)
+        let rawX = round(screen.frame.midX - size.width / 2)
+        let x = min(max(screen.visibleFrame.minX + 12, rawX), screen.visibleFrame.maxX - size.width - 12)
+        return CGPoint(x: x, y: y)
+    }
+
+    func show(near regionRect: CGRect? = nil, screen: NSScreen? = nil, forceTopCenter: Bool = false) {
         guard let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let shape = AppSettings.shared.webcamShape
         let baseExtent = AppSettings.shared.webcamCustomExtent > 80
@@ -237,15 +252,14 @@ final class WebcamBubbleController {
             : AppSettings.shared.webcamBubbleSize.points
         let size = shape.aspectRatioSize(baseExtent: baseExtent)
 
+        let topCenter = Self.topCenterOrigin(for: size, on: targetScreen)
         let origin: CGPoint
-        if let existingFrame = panel?.frame {
+        if forceTopCenter || panel == nil {
+            origin = topCenter
+        } else if let existingFrame = panel?.frame {
             origin = existingFrame.origin
-        } else if let r = regionRect {
-            let x = targetScreen.frame.minX + r.minX + 18
-            let y = targetScreen.frame.maxY - r.maxY + 18
-            origin = CGPoint(x: x, y: y)
         } else {
-            origin = CGPoint(x: targetScreen.visibleFrame.minX + 28, y: targetScreen.visibleFrame.minY + 28)
+            origin = topCenter
         }
 
         if panel == nil {
@@ -276,12 +290,18 @@ final class WebcamBubbleController {
                 }
             )
             self.panel = p
+        } else if forceTopCenter {
+            panel?.setFrame(NSRect(origin: origin, size: size), display: true)
         }
 
         isVisible = true
         cameraGeneration += 1
         startCameraIfNeeded(into: panel!)
         refreshConfiguration()
+        if forceTopCenter {
+            let alignedOrigin = Self.topCenterOrigin(for: panel?.frame.size ?? size, on: targetScreen)
+            panel?.setFrameOrigin(alignedOrigin)
+        }
         panel?.orderFrontRegardless()
     }
 
@@ -418,7 +438,7 @@ private final class WebcamBubblePanel: NSPanel {
         self.onHide = onHide
         super.init(contentRect: contentRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        level = .floating
+        level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -598,6 +618,12 @@ private final class WebcamShapeView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
 
     override func layout() {
         super.layout()
