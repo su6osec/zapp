@@ -13,22 +13,9 @@
   </p>
   <p>
     <a href="https://github.com/su6osec/zapp/releases/latest">Download Zapp.dmg</a> •
-    <a href="#preview">Preview</a> •
     <a href="#key-features">Features</a> •
     <a href="#default-keyboard-shortcuts">Shortcuts</a> •
     <a href="#building-from-source">Build from Source</a>
-  </p>
-</div>
-
----
-
-## Preview
-
-<div align="center">
-  <img src="Resources/Preview/zapp-preview.gif" width="840" alt="Zapp macOS screenshot, annotation, slice cutout, screen recording, and studio preview" />
-  <p>
-    <a href="Resources/Preview/zapp-preview.mp4"><strong>Watch HD Preview Video (MP4)</strong></a> •
-    <a href="https://github.com/su6osec/zapp/releases/latest"><strong>Download Latest Release</strong></a>
   </p>
 </div>
 
