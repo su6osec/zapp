@@ -165,7 +165,7 @@ enum HotkeyAction: String, CaseIterable, Codable, Identifiable {
         case .loadClipboard:
             return HotkeyBinding(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(cmdKey | shiftKey), isEnabled: true)
         case .quickRecord:
-            return HotkeyBinding(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(controlKey | shiftKey), isEnabled: true)
+            return HotkeyBinding(keyCode: UInt32(kVK_ANSI_R), modifiers: UInt32(cmdKey | shiftKey), isEnabled: true)
         case .repeatArea:
             return HotkeyBinding(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | shiftKey), isEnabled: true)
         case .colorEyedropper:
@@ -403,6 +403,16 @@ final class AppSettings: ObservableObject {
     @Published var recordCountdownEnabled: Bool {
         didSet { defaults.set(recordCountdownEnabled, forKey: "recordCountdownEnabled") }
     }
+    /// Recording output quality: "auto", "1080", "4k" or "best". Drives bitrate and output size.
+    @Published var recordQuality: String {
+        didSet { defaults.set(recordQuality, forKey: "recordQuality") }
+    }
+    @Published var recordClickHighlight: Bool {
+        didSet { defaults.set(recordClickHighlight, forKey: "recordClickHighlight") }
+    }
+    @Published var recordKeystrokeHUD: Bool {
+        didSet { defaults.set(recordKeystrokeHUD, forKey: "recordKeystrokeHUD") }
+    }
     @Published var recordWebcamBubble: Bool {
         didSet { defaults.set(recordWebcamBubble, forKey: "recordWebcamBubble") }
     }
@@ -505,6 +515,9 @@ final class AppSettings: ObservableObject {
         recordSystemAudio = defaults.object(forKey: "recordSystemAudio") as? Bool ?? true
         recordMicrophone = defaults.object(forKey: "recordMicrophone") as? Bool ?? true
         recordCountdownEnabled = defaults.object(forKey: "recordCountdownEnabled") as? Bool ?? true
+        recordQuality = defaults.string(forKey: "recordQuality") ?? "best"
+        recordClickHighlight = defaults.object(forKey: "recordClickHighlight") as? Bool ?? true
+        recordKeystrokeHUD = defaults.object(forKey: "recordKeystrokeHUD") as? Bool ?? false
         recordWebcamBubble = defaults.object(forKey: "recordWebcamBubble") as? Bool ?? false
         webcamShape = WebcamShape(rawValue: defaults.string(forKey: "webcamShape") ?? "") ?? .squircle
         webcamBorderStyle = WebcamBorderStyle(rawValue: defaults.string(forKey: "webcamBorderStyle") ?? "") ?? .frosted
@@ -519,20 +532,30 @@ final class AppSettings: ObservableObject {
         clipboardMaxCount = defaults.object(forKey: "clipboardMaxCount") as? Int ?? 0
         autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
 
+        var map: [HotkeyAction: HotkeyBinding] = [:]
         if let data = defaults.data(forKey: "hotkeyBindings"),
            let decoded = try? JSONDecoder().decode([String: HotkeyBinding].self, from: data) {
-            var map: [HotkeyAction: HotkeyBinding] = [:]
             for action in HotkeyAction.allCases {
                 map[action] = decoded[action.rawValue] ?? action.defaultBinding
             }
-            hotkeyBindings = map
         } else {
-            var map: [HotkeyAction: HotkeyBinding] = [:]
             for action in HotkeyAction.allCases {
                 map[action] = action.defaultBinding
             }
-            hotkeyBindings = map
         }
+
+        // One-time migration: Quick Record moved from⌃⇧R to ⌘⇧R so it reads as "record".
+        // Only migrate when the stored value is still the untouched previous default, so a
+        // shortcut the user customized for themselves is never overwritten.
+        let previousQuickRecord = HotkeyBinding(keyCode: UInt32(kVK_ANSI_R),
+                                                modifiers: UInt32(controlKey | shiftKey),
+                                                isEnabled: true)
+        if map[.quickRecord] == previousQuickRecord {
+            map[.quickRecord] = HotkeyBinding(keyCode: UInt32(kVK_ANSI_R),
+                                              modifiers: UInt32(cmdKey | shiftKey),
+                                              isEnabled: true)
+        }
+        hotkeyBindings = map
 
         if let rectStr = defaults.string(forKey: "lastAreaRect") {
             let r = NSRectFromString(rectStr)

@@ -7,20 +7,40 @@ import SwiftUI
 
 enum RecordingDrawTool: String, CaseIterable {
     case none = "Cursor (Pass-through)"
+    case laser = "Laser Pointer (Auto-Fade)"
+    case pen = "Freehand Pen"
+    case highlighter = "Highlighter"
     case arrow = "Draw Arrow"
     case rectangle = "Draw Rectangle"
     case oval = "Draw Oval"
-    case pen = "Freehand Pen"
-    case stepCounter = "Numbered Points (1, 2, 3…)"
+    case stepCounter = "Numbered Steps (1, 2, 3…)"
+    case spotlight = "Focus Spotlight"
 
     var symbolName: String {
         switch self {
         case .none: return "cursorarrow"
+        case .laser: return "sparkles"
+        case .pen: return "pencil.tip"
+        case .highlighter: return "highlighter"
         case .arrow: return "arrow.up.right"
         case .rectangle: return "rectangle"
         case .oval: return "circle"
-        case .pen: return "pencil.tip"
         case .stepCounter: return "1.circle.fill"
+        case .spotlight: return "flashlight.on.fill"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .none: return "Cursor"
+        case .laser: return "Laser"
+        case .pen: return "Pen"
+        case .highlighter: return "Highlight"
+        case .arrow: return "Arrow"
+        case .rectangle: return "Rect"
+        case .oval: return "Oval"
+        case .stepCounter: return "Steps"
+        case .spotlight: return "Focus"
         }
     }
 }
@@ -52,6 +72,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
     private(set) var hasMicActive = false
     private(set) var elapsedSeconds: Int = 0
     private(set) var activeDrawTool: RecordingDrawTool = .none
+    private(set) var activeDrawColor: NSColor = .systemRed
+    private(set) var isDrawDrawerOpen: Bool = false
+    private(set) var showClickHighlight: Bool = true
+    private(set) var showKeystrokeHUD: Bool = false
+    var hasDrawings: Bool { annotationOverlay?.hasDrawings ?? false }
+    var nextStepNumber: Int { annotationOverlay?.nextStepNumber ?? 1 }
 
     private var activeStartDate = Date()
     private var accumulatedSeconds: TimeInterval = 0
@@ -71,9 +97,29 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
     private var countdownOverlay: RecordingCountdownOverlay?
     private var onFinished: ((URL?) -> Void)?
 
+    /// Caps the encoded size for the "1080" quality choice; every other choice keeps the
+    /// native (Retina) size so "Best" really is the display's full resolution.
+    private static func qualityScaledSize(width: Int, height: Int) -> (Int, Int) {
+        guard AppSettings.shared.recordQuality == "1080" else { return (width, height) }
+        let longEdge = max(width, height)
+        guard longEdge > 1920 else { return (width, height) }
+        let factor = 1920.0 / Double(longEdge)
+        let w = max(16, (Int(Double(width) * factor) / 2) * 2)
+        let h = max(16, (Int(Double(height) * factor) / 2) * 2)
+        return (w, h)
+    }
+
+    /// Scales bitrate cleanly for crisp UI text & smooth 60fps gradients.
+    private static func bitrate(width: Int, height: Int, fps: Int) -> Int {
+        let raw = Double(width * height) * Double(max(1, fps)) * 0.16
+        return Int(min(80_000_000, max(10_000_000, raw)))
+    }
+
     func startRecording(screen: NSScreen, regionRect: CGRect, completion: @escaping (URL?) -> Void) {
         self.onFinished = completion
         self.cancelledBeforeStart = false
+        self.showClickHighlight = AppSettings.shared.recordClickHighlight
+        self.showKeystrokeHUD = AppSettings.shared.recordKeystrokeHUD
         self.isGIFMode = (AppSettings.shared.recordingFormat == "gif")
         self.gifFrames.removeAll()
         self.isPaused = false
@@ -160,17 +206,22 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
                 let excludedWindows = hudWindowID != 0 ? content.windows.filter { $0.windowID == hudWindowID } : []
                 let filter = SCContentFilter(display: scDisplay, excludingWindows: excludedWindows)
 
-                let pixelW = max(16, (Int(regionRect.width * scale) / 2) * 2)
-                let pixelH = max(16, (Int(regionRect.height * scale) / 2) * 2)
+                let nativeW = max(16, (Int(regionRect.width * scale) / 2) * 2)
+                let nativeH = max(16, (Int(regionRect.height * scale) / 2) * 2)
+                let (pixelW, pixelH) = Self.qualityScaledSize(width: nativeW, height: nativeH)
+                let fps = isGIFMode ? 12 : 60
 
                 let config = SCStreamConfiguration()
                 config.sourceRect = regionRect
                 config.width = pixelW
                 config.height = pixelH
-                config.minimumFrameInterval = CMTime(value: 1, timescale: isGIFMode ? 12 : 60)
+                config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
                 config.pixelFormat = kCVPixelFormatType_32BGRA
                 config.showsCursor = true
                 config.queueDepth = 6
+                // Capture in Display P3 and tag the H.264 stream with matching NCLC Display P3 color properties
+                // so QuickTime, Safari, and social platforms render vivid, true screen colors without washout.
+                config.colorSpaceName = CGColorSpace.displayP3
                 if captureAudio {
                     config.capturesAudio = true
                     config.sampleRate = 48000
@@ -189,8 +240,15 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
                         AVVideoCodecKey: AVVideoCodecType.h264,
                         AVVideoWidthKey: pixelW,
                         AVVideoHeightKey: pixelH,
+                        AVVideoColorPropertiesKey: [
+                            AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+                            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2
+                        ],
                         AVVideoCompressionPropertiesKey: [
-                            AVVideoAverageBitRateKey: 8_000_000,
+                            AVVideoAverageBitRateKey: Self.bitrate(width: pixelW, height: pixelH, fps: fps),
+                            AVVideoMaxKeyFrameIntervalKey: fps * 2,
+                            AVVideoAllowFrameReorderingKey: true,
                             AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                         ]
                     ]
@@ -345,7 +403,14 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
     }
 
     func toggleQuickDraw() {
-        setDrawTool(activeDrawTool == .none ? .pen : .none)
+        isDrawDrawerOpen.toggle()
+        if !isDrawDrawerOpen && activeDrawTool != .none {
+            setDrawTool(.none)
+        } else if isDrawDrawerOpen && activeDrawTool == .none {
+            setDrawTool(.pen)
+        } else {
+            NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+        }
     }
 
     func toggleWebcamBubble() {
@@ -359,14 +424,46 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
         NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
     }
 
+    func toggleClickHighlight() {
+        showClickHighlight.toggle()
+        AppSettings.shared.recordClickHighlight = showClickHighlight
+        annotationOverlay?.setShowClickHighlight(showClickHighlight)
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
+    func toggleKeystrokeHUD() {
+        showKeystrokeHUD.toggle()
+        AppSettings.shared.recordKeystrokeHUD = showKeystrokeHUD
+        annotationOverlay?.setShowKeystrokeHUD(showKeystrokeHUD)
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
     func setDrawTool(_ tool: RecordingDrawTool) {
         activeDrawTool = tool
+        if tool != .none { isDrawDrawerOpen = true }
         annotationOverlay?.setTool(tool)
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
+    func setDrawColor(_ color: NSColor) {
+        activeDrawColor = color
+        annotationOverlay?.setColor(color)
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
+    func undoLastDrawing() {
+        annotationOverlay?.undoLast()
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
+    func resetDrawStepCounter() {
+        annotationOverlay?.resetSteps()
         NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
     }
 
     func clearDrawings() {
         annotationOverlay?.clearAll()
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
     }
 
     func stopRecording() {
@@ -766,15 +863,26 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
 
     private func setupAnnotationOverlay(screenFrame: CGRect, regionRect: CGRect) {
         let overlay = RecordingAnnotationOverlayWindow(screenFrame: screenFrame, regionRect: regionRect)
+        overlay.setShowClickHighlight(showClickHighlight)
+        overlay.setShowKeystrokeHUD(showKeystrokeHUD)
         overlay.orderFrontRegardless()
         annotationOverlay = overlay
     }
 }
 
-// MARK: - Live Screen Drawing Overlay Window (Captured into Recording)
+// MARK: - Live Screen Drawing & Visual Guides Overlay (Captured into Recording)
 
 private final class RecordingAnnotationOverlayWindow: NSWindow {
     private let drawView: RecordingOverlayDrawView
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var globalKeyMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var showClicks = true
+    private var showKeys = false
+
+    var hasDrawings: Bool { drawView.hasAnnotations }
+    var nextStepNumber: Int { drawView.nextStepNumber }
 
     init(screenFrame: CGRect, regionRect: CGRect) {
         let winRect = NSRect(
@@ -793,6 +901,109 @@ private final class RecordingAnnotationOverlayWindow: NSWindow {
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         contentView = drawView
+        installEventMonitors()
+    }
+
+    deinit {
+        removeEventMonitors()
+    }
+
+    override func close() {
+        drawView.stopEffectsTimer()
+        removeEventMonitors()
+        super.close()
+    }
+
+    func setShowClickHighlight(_ show: Bool) {
+        showClicks = show
+    }
+
+    func setShowKeystrokeHUD(_ show: Bool) {
+        showKeys = show
+        if !show { drawView.clearKeystroke() }
+    }
+
+    private func installEventMonitors() {
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] evt in
+            self?.handleMouseClick(isRight: evt.type == .rightMouseDown)
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] evt in
+            self?.handleMouseClick(isRight: evt.type == .rightMouseDown)
+            return evt
+        }
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] evt in
+            self?.handleKeystroke(evt)
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] evt in
+            self?.handleKeystroke(evt)
+            return evt
+        }
+    }
+
+    private func removeEventMonitors() {
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
+        if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
+        if let m = globalKeyMonitor { NSEvent.removeMonitor(m); globalKeyMonitor = nil }
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m); localKeyMonitor = nil }
+    }
+
+    private func handleMouseClick(isRight: Bool) {
+        guard showClicks else { return }
+        let globalPt = NSEvent.mouseLocation
+        guard frame.contains(globalPt) else { return }
+        let localPt = NSPoint(x: globalPt.x - frame.minX, y: frame.maxY - globalPt.y)
+        DispatchQueue.main.async { [weak self] in
+            self?.drawView.addClickRipple(at: localPt, isRightClick: isRight)
+        }
+    }
+
+    private func handleKeystroke(_ event: NSEvent) {
+        guard showKeys else { return }
+        guard !Self.isFocusedSecureTextInput() else { return }
+        guard let label = Self.formatKeystroke(event) else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.drawView.showKeystroke(label)
+        }
+    }
+
+    private static func isFocusedSecureTextInput() -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(sys, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let el = focused else { return false }
+        var subrole: CFTypeRef?
+        AXUIElementCopyAttributeValue(el as! AXUIElement, kAXSubroleAttribute as CFString, &subrole)
+        return (subrole as? String) == "AXSecureTextField"
+    }
+
+    private static func formatKeystroke(_ event: NSEvent) -> String? {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        var prefix = ""
+        if mods.contains(.control) { prefix += "⌃ " }
+        if mods.contains(.option) { prefix += "⌥ " }
+        if mods.contains(.shift) { prefix += "⇧ " }
+        if mods.contains(.command) { prefix += "⌘ " }
+
+        let keyName: String? = switch Int(event.keyCode) {
+        case 36, 76: "↩"
+        case 48: "⇥"
+        case 49: mods.isEmpty ? nil : "Space"
+        case 51: "⌫"
+        case 53: "⎋"
+        case 123: "←"
+        case 124: "→"
+        case 125: "↓"
+        case 126: "↑"
+        default:
+            if let ch = event.charactersIgnoringModifiers?.uppercased(), !ch.isEmpty {
+                // Only show clean single characters or modifier combos cleanly
+                mods.isEmpty && ch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ch
+            } else {
+                nil
+            }
+        }
+        guard let keyName else { return nil }
+        return prefix + keyName
     }
 
     func setTool(_ tool: RecordingDrawTool) {
@@ -806,24 +1017,112 @@ private final class RecordingAnnotationOverlayWindow: NSWindow {
         }
     }
 
+    func setColor(_ color: NSColor) {
+        drawView.drawColor = color
+    }
+
+    func undoLast() {
+        drawView.undoLast()
+    }
+
+    func resetSteps() {
+        drawView.resetSteps()
+    }
+
     func clearAll() {
         drawView.clear()
     }
 }
 
 private final class RecordingOverlayDrawView: NSView {
+    private struct LaserStroke {
+        var points: [CGPoint]
+        var color: NSColor
+        var releasedAt: TimeInterval?
+    }
+
+    private struct ClickRipple {
+        var center: CGPoint
+        var color: NSColor
+        var startedAt: TimeInterval
+    }
+
     var tool: RecordingDrawTool = .none
+    var drawColor: NSColor = .systemRed
     private var annotations: [ZappAnnotation] = []
     private var draft: ZappAnnotation?
+    private var laserStrokes: [LaserStroke] = []
+    private var activeLaser: LaserStroke?
+    private var clickRipples: [ClickRipple] = []
+    private var keystrokeText: String?
+    private var keystrokeUntil: TimeInterval = 0
+    private var effectsTimer: Timer?
     private var startPt: CGPoint = .zero
-    private var nextStepNumber = 1
+    private(set) var nextStepNumber = 1
+    var hasAnnotations: Bool { !annotations.isEmpty || draft != nil }
 
     override var isFlipped: Bool { true }
+
+    func stopEffectsTimer() {
+        effectsTimer?.invalidate()
+        effectsTimer = nil
+    }
+
+    private func ensureEffectsTimer() {
+        guard effectsTimer == nil else { return }
+        effectsTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.laserStrokes.removeAll { if let t = $0.releasedAt { return now - t > 1.15 }; return false }
+            self.clickRipples.removeAll { now - $0.startedAt > 0.45 }
+            if self.keystrokeText != nil && now > self.keystrokeUntil {
+                self.keystrokeText = nil
+            }
+            if self.laserStrokes.isEmpty && self.activeLaser == nil && self.clickRipples.isEmpty && self.keystrokeText == nil {
+                self.stopEffectsTimer()
+            }
+            self.needsDisplay = true
+        }
+    }
+
+    func addClickRipple(at pt: CGPoint, isRightClick: Bool) {
+        let col = isRightClick ? NSColor.systemBlue : NSColor.systemYellow
+        clickRipples.append(ClickRipple(center: pt, color: col, startedAt: ProcessInfo.processInfo.systemUptime))
+        ensureEffectsTimer()
+        needsDisplay = true
+    }
+
+    func showKeystroke(_ text: String) {
+        keystrokeText = text
+        keystrokeUntil = ProcessInfo.processInfo.systemUptime + 1.25
+        ensureEffectsTimer()
+        needsDisplay = true
+    }
+
+    func clearKeystroke() {
+        keystrokeText = nil
+        needsDisplay = true
+    }
 
     func clear() {
         annotations.removeAll()
         draft = nil
+        laserStrokes.removeAll()
+        activeLaser = nil
         nextStepNumber = 1
+        needsDisplay = true
+    }
+
+    func resetSteps() {
+        nextStepNumber = 1
+    }
+
+    func undoLast() {
+        guard let removed = annotations.popLast() else { return }
+        if removed.kind == .stepCounter {
+            let maxStep = annotations.filter { $0.kind == .stepCounter }.map(\.stepNumber).max() ?? 0
+            nextStepNumber = maxStep + 1
+        }
         needsDisplay = true
     }
 
@@ -832,30 +1131,42 @@ private final class RecordingOverlayDrawView: NSView {
         let pt = convert(event.locationInWindow, from: nil)
         startPt = pt
 
+        if tool == .laser {
+            activeLaser = LaserStroke(points: [pt], color: drawColor, releasedAt: nil)
+            ensureEffectsTimer()
+            needsDisplay = true
+            return
+        }
+
         if tool == .stepCounter {
-            let r = CGRect(x: pt.x - 16, y: pt.y - 16, width: 32, height: 32)
+            let r = CGRect(x: pt.x - 18, y: pt.y - 18, width: 36, height: 36)
             let step = ZappAnnotation(
                 kind: .stepCounter,
                 rect: r,
-                strokeColor: CodableColor(nsColor: .systemRed),
+                strokeColor: CodableColor(nsColor: drawColor),
                 stepNumber: nextStepNumber
             )
             nextStepNumber += 1
             annotations.append(step)
             needsDisplay = true
+            NotificationCenter.default.post(name: .zappRecordingStateChanged, object: nil)
             return
         }
 
-        let col = CodableColor(nsColor: .systemRed)
+        let col = CodableColor(nsColor: drawColor)
         switch tool {
         case .arrow:
-            draft = ZappAnnotation(kind: .arrow, startPoint: pt, endPoint: pt, strokeColor: col, strokeWidth: 4.5)
+            draft = ZappAnnotation(kind: .arrow, startPoint: pt, endPoint: pt, strokeColor: col, strokeWidth: 5.0)
         case .rectangle:
-            draft = ZappAnnotation(kind: .rectangle, rect: CGRect(origin: pt, size: .zero), strokeColor: col, strokeWidth: 4.0)
+            draft = ZappAnnotation(kind: .rectangle, rect: CGRect(origin: pt, size: .zero), strokeColor: col, strokeWidth: 4.5, cornerRadius: 8)
         case .oval:
-            draft = ZappAnnotation(kind: .oval, rect: CGRect(origin: pt, size: .zero), strokeColor: col, strokeWidth: 4.0)
+            draft = ZappAnnotation(kind: .oval, rect: CGRect(origin: pt, size: .zero), strokeColor: col, strokeWidth: 4.5)
         case .pen:
             draft = ZappAnnotation(kind: .pen, points: [pt], strokeColor: col, strokeWidth: 4.5)
+        case .highlighter:
+            draft = ZappAnnotation(kind: .highlighter, points: [pt], strokeColor: col, strokeWidth: 7.0)
+        case .spotlight:
+            draft = ZappAnnotation(kind: .spotlight, rect: CGRect(origin: pt, size: .zero), cornerRadius: 14, spotlightDimLevel: 6)
         default:
             break
         }
@@ -863,19 +1174,51 @@ private final class RecordingOverlayDrawView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard var d = draft else { return }
         let pt = convert(event.locationInWindow, from: nil)
+        if activeLaser != nil {
+            activeLaser?.points.append(pt)
+            needsDisplay = true
+            return
+        }
+        guard var d = draft else { return }
+        let shift = event.modifierFlags.contains(.shift)
         switch d.kind {
         case .arrow:
-            d.endPoint = pt
+            if shift {
+                let dx = pt.x - startPt.x
+                let dy = pt.y - startPt.y
+                let dist = hypot(dx, dy)
+                if dist > 2 {
+                    let snapped = round(atan2(dy, dx) / (.pi / 4)) * (.pi / 4)
+                    d.endPoint = CGPoint(x: startPt.x + cos(snapped) * dist, y: startPt.y + sin(snapped) * dist)
+                }
+            } else {
+                d.endPoint = pt
+            }
+        case .highlighter:
+            if shift {
+                let dx = abs(pt.x - startPt.x), dy = abs(pt.y - startPt.y)
+                let end = dx >= dy ? CGPoint(x: pt.x, y: startPt.y) : CGPoint(x: startPt.x, y: pt.y)
+                d.points = [startPt, end]
+            } else {
+                d.points.append(pt)
+            }
         case .pen:
             d.points.append(pt)
         default:
+            var dx = pt.x - startPt.x
+            var dy = pt.y - startPt.y
+            if shift {
+                let side = max(abs(dx), abs(dy))
+                dx = dx >= 0 ? side : -side
+                dy = dy >= 0 ? side : -side
+            }
+            let endPt = CGPoint(x: startPt.x + dx, y: startPt.y + dy)
             d.rect = CGRect(
-                x: min(startPt.x, pt.x),
-                y: min(startPt.y, pt.y),
-                width: abs(pt.x - startPt.x),
-                height: abs(pt.y - startPt.y)
+                x: min(startPt.x, endPt.x),
+                y: min(startPt.y, endPt.y),
+                width: abs(endPt.x - startPt.x),
+                height: abs(endPt.y - startPt.y)
             )
         }
         draft = d
@@ -883,20 +1226,89 @@ private final class RecordingOverlayDrawView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if var l = activeLaser {
+            l.releasedAt = ProcessInfo.processInfo.systemUptime
+            laserStrokes.append(l)
+            activeLaser = nil
+            ensureEffectsTimer()
+            needsDisplay = true
+            return
+        }
         if let d = draft {
             annotations.append(d)
             draft = nil
             needsDisplay = true
+            NotificationCenter.default.post(name: .zappRecordingStateChanged, object: nil)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        for ann in annotations {
+        let ordered = annotations.sorted { $0.zBucket < $1.zBucket }
+        for ann in ordered {
             BackdropRenderer.drawAnnotation(ann, in: ctx, baseImage: nil, imageOrigin: .zero, canvasSize: bounds.size)
         }
         if let d = draft {
             BackdropRenderer.drawAnnotation(d, in: ctx, baseImage: nil, imageOrigin: .zero, canvasSize: bounds.size)
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        // Glowing fading laser trails
+        for stroke in laserStrokes + (activeLaser.map { [$0] } ?? []) {
+            guard stroke.points.count >= 2 else { continue }
+            let fade: CGFloat = if let rel = stroke.releasedAt {
+                max(0, 1.0 - CGFloat((now - rel) / 1.15))
+            } else { 1.0 }
+            ctx.saveGState()
+            let path = CGMutablePath()
+            path.move(to: stroke.points[0])
+            for p in stroke.points.dropFirst() { path.addLine(to: p) }
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.setStrokeColor(stroke.color.withAlphaComponent(0.35 * fade).cgColor)
+            ctx.setLineWidth(12)
+            ctx.addPath(path)
+            ctx.strokePath()
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.95 * fade).cgColor)
+            ctx.setLineWidth(4.5)
+            ctx.addPath(path)
+            ctx.strokePath()
+            ctx.restoreGState()
+        }
+
+        // Subtle animated click highlight rings
+        for r in clickRipples {
+            let t = CGFloat(min(1.0, max(0.0, (now - r.startedAt) / 0.45)))
+            let radius = 8 + 26 * t
+            let alpha = (1.0 - t) * 0.78
+            ctx.saveGState()
+            ctx.setStrokeColor(r.color.withAlphaComponent(alpha).cgColor)
+            ctx.setLineWidth(3.0 * (1.0 - t * 0.5))
+            ctx.strokeEllipse(in: CGRect(x: r.center.x - radius, y: r.center.y - radius, width: radius * 2, height: radius * 2))
+            ctx.restoreGState()
+        }
+
+        // Sleek floating keystroke HUD badge (bottom-left of recorded region)
+        if let text = keystrokeText, !text.isEmpty {
+            let fade = CGFloat(min(1.0, max(0.0, (keystrokeUntil - now) / 0.3)))
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedSystemFont(ofSize: 16, weight: .bold),
+                .foregroundColor: NSColor.white.withAlphaComponent(fade)
+            ]
+            let attr = NSAttributedString(string: text, attributes: attrs)
+            let sz = attr.size()
+            let pillRect = CGRect(x: 26, y: max(26, bounds.height - sz.height - 46), width: sz.width + 26, height: sz.height + 14)
+            ctx.saveGState()
+            let bgPath = CGPath(roundedRect: pillRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.72 * fade).cgColor)
+            ctx.addPath(bgPath)
+            ctx.fillPath()
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.22 * fade).cgColor)
+            ctx.setLineWidth(1)
+            ctx.addPath(bgPath)
+            ctx.strokePath()
+            attr.draw(at: NSPoint(x: pillRect.minX + 13, y: pillRect.minY + 7))
+            ctx.restoreGState()
         }
     }
 }
@@ -1001,10 +1413,17 @@ private final class RecordingHUDViewModel: ObservableObject {
     @Published var isPaused = false
     @Published var isMicMuted = false
     @Published var hasMic = false
-    @Published var isDrawing = false
+    @Published var activeTool: RecordingDrawTool = .none
+    @Published var isDrawDrawerOpen = false
+    @Published var drawColor: NSColor = .systemRed
+    @Published var hasDrawings = false
+    @Published var nextStepNumber = 1
     @Published var isCamOn = false
+    @Published var showClicks = true
+    @Published var showKeys = false
     @Published var elapsedSeconds = 0
 
+    var onLayoutChange: (() -> Void)?
     private weak var recorder: ScreenRecorder?
     private var observer: Any?
 
@@ -1013,7 +1432,7 @@ private final class RecordingHUDViewModel: ObservableObject {
         sync()
         observer = NotificationCenter.default.addObserver(
             forName: .zappRecordingStateChanged,
-            object: recorder,
+            object: nil,
             queue: .main
         ) { [weak self] _ in
             self?.sync()
@@ -1028,24 +1447,50 @@ private final class RecordingHUDViewModel: ObservableObject {
 
     func sync() {
         guard let r = recorder else { return }
+        let drawerChanged = (isDrawDrawerOpen != r.isDrawDrawerOpen) || (activeTool != r.activeDrawTool) || (hasDrawings != r.hasDrawings)
         isPaused = r.isPaused
         isMicMuted = r.isMicMuted
         hasMic = r.hasMicActive
-        isDrawing = (r.activeDrawTool != .none)
+        activeTool = r.activeDrawTool
+        isDrawDrawerOpen = r.isDrawDrawerOpen
+        drawColor = r.activeDrawColor
+        hasDrawings = r.hasDrawings
+        nextStepNumber = r.nextStepNumber
+        showClicks = r.showClickHighlight
+        showKeys = r.showKeystrokeHUD
         isCamOn = MainActor.assumeIsolated { WebcamBubbleController.shared.isVisible }
         elapsedSeconds = r.elapsedSeconds
+        if drawerChanged {
+            DispatchQueue.main.async { [weak self] in
+                self?.onLayoutChange?()
+            }
+        }
     }
 
     func togglePause() { recorder?.togglePause() }
     func toggleMicMute() { recorder?.toggleMicMute() }
     func toggleQuickDraw() { recorder?.toggleQuickDraw() }
+    func selectTool(_ t: RecordingDrawTool) { recorder?.setDrawTool(t) }
+    func selectColor(_ c: NSColor) { recorder?.setDrawColor(c) }
+    func undoLast() { recorder?.undoLastDrawing() }
+    func resetSteps() { recorder?.resetDrawStepCounter() }
     func clearDrawings() { recorder?.clearDrawings() }
+    func toggleClicks() { recorder?.toggleClickHighlight() }
+    func toggleKeys() { recorder?.toggleKeystrokeHUD() }
     func toggleWebcam() { recorder?.toggleWebcamBubble() }
     func stop() { recorder?.stopRecording() }
 }
 
 private struct RecordingControlHUDContent: View {
     @ObservedObject var vm: RecordingHUDViewModel
+
+    private let palette: [(name: String, color: NSColor)] = [
+        ("Red", .systemRed),
+        ("Yellow", .systemYellow),
+        ("Green", .systemGreen),
+        ("Blue", .systemBlue),
+        ("White", .white)
+    ]
 
     private var timeText: String {
         let m = vm.elapsedSeconds / 60
@@ -1054,94 +1499,181 @@ private struct RecordingControlHUDContent: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(vm.isPaused ? Color.orange : Color.red)
-                    .frame(width: 9, height: 9)
-                Text(timeText)
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.primary)
-                    .frame(minWidth: 42, alignment: .leading)
-            }
-            .padding(.leading, 4)
+        VStack(spacing: 6) {
+            // Optional Expanded Screen Annotation Bar (shapes, steps 1-2-3, highlighter, focus, colors, undo)
+            if vm.isDrawDrawerOpen {
+                HStack(spacing: 5) {
+                    ForEach(RecordingDrawTool.allCases, id: \.self) { tool in
+                        let selected = (vm.activeTool == tool)
+                        Button {
+                            vm.selectTool(tool)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: tool.symbolName)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                if tool == .stepCounter {
+                                    Text("#\(vm.nextStepNumber)")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                }
+                            }
+                            .foregroundColor(selected ? .white : .primary)
+                            .padding(.horizontal, 7)
+                            .frame(height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(selected ? Color.accentColor : Color.primary.opacity(0.08))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help(tool.rawValue)
+                    }
 
-            Divider().frame(height: 16)
+                    Divider().frame(height: 15).padding(.horizontal, 2)
 
-            hudIconButton(
-                symbol: vm.isPaused ? "play.fill" : "pause.fill",
-                help: vm.isPaused ? "Resume Recording" : "Pause Recording",
-                tint: vm.isPaused ? .orange : .primary,
-                active: vm.isPaused
-            ) {
-                vm.togglePause()
-            }
+                    ForEach(palette, id: \.name) { item in
+                        let isSel = (vm.drawColor == item.color)
+                        Button {
+                            vm.selectColor(item.color)
+                        } label: {
+                            Circle()
+                                .fill(Color(nsColor: item.color))
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(isSel ? Color.white : Color.primary.opacity(0.25), lineWidth: isSel ? 2 : 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("\(item.name) ink")
+                    }
 
-            if vm.hasMic {
-                hudIconButton(
-                    symbol: vm.isMicMuted ? "mic.slash.fill" : "mic.fill",
-                    help: vm.isMicMuted ? "Unmute Microphone" : "Mute Microphone",
-                    tint: vm.isMicMuted ? .red : .primary,
-                    active: vm.isMicMuted
-                ) {
-                    vm.toggleMicMute()
+                    Divider().frame(height: 15).padding(.horizontal, 2)
+
+                    if vm.activeTool == .stepCounter && vm.nextStepNumber > 1 {
+                        hudIconButton(symbol: "arrow.counterclockwise", help: "Reset Step Counter to #1", tint: .secondary, active: false) {
+                            vm.resetSteps()
+                        }
+                    }
+
+                    hudIconButton(symbol: "arrow.uturn.backward", help: "Undo Last Annotation", tint: vm.hasDrawings ? .primary : .secondary.opacity(0.45), active: false) {
+                        vm.undoLast()
+                    }
+                    .disabled(!vm.hasDrawings)
+
+                    hudIconButton(symbol: "trash", help: "Clear All Screen Annotations", tint: vm.hasDrawings ? .red : .secondary.opacity(0.45), active: false) {
+                        vm.clearDrawings()
+                    }
+                    .disabled(!vm.hasDrawings)
                 }
-            }
-
-            hudIconButton(
-                symbol: vm.isDrawing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle",
-                help: vm.isDrawing ? "Turn Off Screen Drawing" : "Quick Draw Pen",
-                tint: vm.isDrawing ? .accentColor : .primary,
-                active: vm.isDrawing
-            ) {
-                vm.toggleQuickDraw()
-            }
-
-            if vm.isDrawing {
-                hudIconButton(
-                    symbol: "trash",
-                    help: "Clear Drawings",
-                    tint: .secondary,
-                    active: false
-                ) {
-                    vm.clearDrawings()
-                }
-            }
-
-            hudIconButton(
-                symbol: vm.isCamOn ? "video.fill" : "video",
-                help: vm.isCamOn ? "Hide Face Cam" : "Show Face Cam",
-                tint: vm.isCamOn ? .accentColor : .primary,
-                active: vm.isCamOn
-            ) {
-                vm.toggleWebcam()
-            }
-
-            Button(action: { vm.stop() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("Stop")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundColor(.white)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Color.red))
-            }
-            .buttonStyle(.plain)
-            .help("Stop Recording (⌥⇧R)")
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(
-            Capsule()
-                .fill(.ultraThickMaterial)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(.ultraThickMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
                 )
-        )
+            }
+
+            // Main Compact Recording Bar
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(vm.isPaused ? Color.orange : Color.red)
+                        .frame(width: 9, height: 9)
+                    Text(timeText)
+                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .frame(minWidth: 42, alignment: .leading)
+                }
+                .padding(.leading, 4)
+
+                Divider().frame(height: 16)
+
+                hudIconButton(
+                    symbol: vm.isPaused ? "play.fill" : "pause.fill",
+                    help: vm.isPaused ? "Resume Recording" : "Pause Recording",
+                    tint: vm.isPaused ? .orange : .primary,
+                    active: vm.isPaused
+                ) {
+                    vm.togglePause()
+                }
+
+                if vm.hasMic {
+                    hudIconButton(
+                        symbol: vm.isMicMuted ? "mic.slash.fill" : "mic.fill",
+                        help: vm.isMicMuted ? "Unmute Microphone" : "Mute Microphone",
+                        tint: vm.isMicMuted ? .red : .primary,
+                        active: vm.isMicMuted
+                    ) {
+                        vm.toggleMicMute()
+                    }
+                }
+
+                hudIconButton(
+                    symbol: vm.isDrawDrawerOpen ? "pencil.and.outline" : "pencil.tip.crop.circle",
+                    help: vm.isDrawDrawerOpen ? "Hide Live Draw & Shapes Bar" : "Live Laser, Shapes, Arrows, Steps & Draw Tools",
+                    tint: vm.isDrawDrawerOpen ? .accentColor : .primary,
+                    active: vm.isDrawDrawerOpen
+                ) {
+                    vm.toggleQuickDraw()
+                }
+
+                hudIconButton(
+                    symbol: "cursorarrow.click.2",
+                    help: vm.showClicks ? "Hide Click Highlights" : "Highlight Mouse Clicks",
+                    tint: vm.showClicks ? .accentColor : .primary,
+                    active: vm.showClicks
+                ) {
+                    vm.toggleClicks()
+                }
+
+                hudIconButton(
+                    symbol: "keyboard",
+                    help: vm.showKeys ? "Hide Keystroke Pill" : "Show Pressed Keys on Screen",
+                    tint: vm.showKeys ? .accentColor : .primary,
+                    active: vm.showKeys
+                ) {
+                    vm.toggleKeys()
+                }
+
+                hudIconButton(
+                    symbol: vm.isCamOn ? "video.fill" : "video",
+                    help: vm.isCamOn ? "Hide Face Cam" : "Show Face Cam",
+                    tint: vm.isCamOn ? .accentColor : .primary,
+                    active: vm.isCamOn
+                ) {
+                    vm.toggleWebcam()
+                }
+
+                Button(action: { vm.stop() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .bold))
+                        Text("Stop")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Color.red))
+                }
+                .buttonStyle(.plain)
+                .help("Stop Recording (⌘⇧R)")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(.ultraThickMaterial)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                    )
+            )
+        }
         .padding(4)
     }
 
@@ -1168,16 +1700,17 @@ private struct RecordingControlHUDContent: View {
 
 private final class RecordingControlHUDPanel: NSPanel {
     private let viewModel: RecordingHUDViewModel
+    private let hosting: NSHostingView<RecordingControlHUDContent>
 
     init(recorder: ScreenRecorder, screen: NSScreen, regionRect: CGRect) {
         self.viewModel = RecordingHUDViewModel(recorder: recorder)
-        let hosting = NSHostingView(rootView: RecordingControlHUDContent(vm: viewModel))
-        let fit = hosting.fittingSize
+        let hostingView = NSHostingView(rootView: RecordingControlHUDContent(vm: viewModel))
+        self.hosting = hostingView
+        let fit = hostingView.fittingSize
         let width = max(290, fit.width)
         let height = max(46, fit.height)
 
         let visible = screen.visibleFrame
-        // Place below region if room, else at bottom-center of visible screen (never near notch)
         let appKitRegionBottom = screen.frame.maxY - regionRect.maxY
         let targetY: CGFloat
         if appKitRegionBottom - height - 16 >= visible.minY {
@@ -1205,7 +1738,24 @@ private final class RecordingControlHUDPanel: NSPanel {
         self.hasShadow = true
         self.isMovableByWindowBackground = true
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        self.contentView = hosting
+        self.contentView = hostingView
+
+        viewModel.onLayoutChange = { [weak self] in
+            self?.relayoutPreservingBottomCenter()
+        }
+    }
+
+    private func relayoutPreservingBottomCenter() {
+        let fit = hosting.fittingSize
+        let newW = max(290, fit.width)
+        let newH = max(46, fit.height)
+        let old = frame
+        let midX = old.midX
+        let minY = old.minY
+        let screenVisible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? old
+        let x = min(max(screenVisible.minX + 12, midX - newW / 2), screenVisible.maxX - newW - 12)
+        let y = min(max(screenVisible.minY + 12, minY), screenVisible.maxY - newH - 12)
+        setFrame(NSRect(x: x, y: y, width: newW, height: newH), display: true)
     }
 
     override var canBecomeKey: Bool { false }

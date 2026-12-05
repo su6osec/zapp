@@ -145,23 +145,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         logoDragView.heightAnchor.constraint(equalToConstant: 28).isActive = true
         topRow.addArrangedSubview(logoDragView)
 
-        // Undo / Redo group (starts hidden; reveals once document has changes)
-        undoButton.target = self
-        undoButton.action = #selector(undoAction)
-        redoButton.target = self
-        redoButton.action = #selector(redoAction)
-        undoRedoGroup.orientation = .horizontal
-        undoRedoGroup.spacing = 4
-        undoRedoGroup.alignment = .centerY
-        undoRedoGroup.addArrangedSubview(makeToolbarDivider())
-        undoRedoGroup.addArrangedSubview(undoButton)
-        undoRedoGroup.addArrangedSubview(redoButton)
-        undoRedoGroup.isHidden = true
-        topRow.addArrangedSubview(undoRedoGroup)
-
         topRow.addArrangedSubview(makeToolbarDivider())
 
-        // Core Tool Strip inside a sleek pill container
+        // Core Tool Strip inside a sleek pill container (permanently anchored so Undo/Redo never shifts tools)
         let toolStripBg = NSView()
         toolStripBg.wantsLayer = true
         toolStripBg.layer?.cornerRadius = 10
@@ -196,6 +182,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         let spacer = ToolbarDragSpacer()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         topRow.addArrangedSubview(spacer)
+
+        // Undo / Redo group placed after spacer so left tools never shift when edits begin
+        undoButton.target = self
+        undoButton.action = #selector(undoAction)
+        redoButton.target = self
+        redoButton.action = #selector(redoAction)
+        undoRedoGroup.orientation = .horizontal
+        undoRedoGroup.spacing = 3
+        undoRedoGroup.alignment = .centerY
+        undoRedoGroup.wantsLayer = true
+        undoRedoGroup.layer?.cornerRadius = 10
+        undoRedoGroup.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.04).cgColor
+        undoRedoGroup.layer?.borderWidth = 1
+        undoRedoGroup.layer?.borderColor = NSColor.white.withAlphaComponent(0.07).cgColor
+        undoRedoGroup.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
+        undoRedoGroup.addArrangedSubview(undoButton)
+        undoRedoGroup.addArrangedSubview(redoButton)
+        undoRedoGroup.isHidden = true
+        topRow.addArrangedSubview(undoRedoGroup)
 
         // Utility Actions grouped cleanly (OCR, Auto-Redact, Frame, Pin)
         let utilBg = NSView()
@@ -1201,6 +1206,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     // MARK: - Esc Behavior & Window Close
 
     func handleEscapeKey() {
+        if let pop = activePopover, pop.isShown {
+            pop.close()
+            activePopover = nil
+            return
+        }
         switch AppSettings.shared.escBehavior {
         case .close:
             window?.close()
@@ -1353,26 +1363,68 @@ private final class ToolbarIconButton: NSButton {
     }
 }
 
+private final class CenteredPillButtonCell: NSButtonCell {
+    var pillTintColor: NSColor = .labelColor
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let attr = attributedTitle
+        let textSize = title.isEmpty ? .zero : attr.size()
+        let img = image
+        let imgSize = img?.size ?? .zero
+        let hasImg = img != nil
+        let hasText = !title.isEmpty
+        let gap: CGFloat = (hasImg && hasText) ? 5.0 : 0.0
+
+        let contentW = imgSize.width + gap + textSize.width
+        var x = floor((cellFrame.width - contentW) / 2.0)
+
+        if let img, imgSize.width > 0, imgSize.height > 0 {
+            let imgY = floor((cellFrame.height - imgSize.height) / 2.0)
+            let imgRect = NSRect(x: x, y: imgY, width: imgSize.width, height: imgSize.height)
+            let tinted = NSImage(size: imgSize, flipped: false) { drawRect in
+                img.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+                self.pillTintColor.set()
+                drawRect.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: imgRect, from: .zero, operation: .sourceOver, fraction: 1.0, respectFlipped: true, hints: nil)
+            x += imgSize.width + gap
+        }
+
+        if hasText {
+            let textY = floor((cellFrame.height - textSize.height) / 2.0)
+            attr.draw(at: NSPoint(x: x, y: textY))
+        }
+    }
+}
+
 private final class ToolbarPillButton: NSButton {
+    override class var cellClass: AnyClass? {
+        get { CenteredPillButtonCell.self }
+        set {}
+    }
+
     var isToolHighlighted: Bool = false {
         didSet { updateAppearance() }
     }
     private let isAccent: Bool
+    private let pillHeight: CGFloat
     private var isHovered: Bool = false
     private var hoverTrackingArea: NSTrackingArea?
 
     init(title: String, symbolName: String?, isAccent: Bool, height: CGFloat = 26) {
         self.isAccent = isAccent
+        self.pillHeight = height
         super.init(frame: NSRect(x: 0, y: 0, width: 64, height: height))
         self.title = title
         if let symbolName {
-            let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            let cfg = NSImage.SymbolConfiguration(pointSize: height <= 23 ? 10.5 : 11.5, weight: .semibold)
             self.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: title)?.withSymbolConfiguration(cfg)
             self.imagePosition = .imageLeading
         } else {
             self.imagePosition = .noImage
         }
-        self.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        self.font = .systemFont(ofSize: height <= 23 ? 11 : 11.5, weight: .semibold)
         self.isBordered = false
         self.setButtonType(.momentaryPushIn)
         self.wantsLayer = true
@@ -1384,8 +1436,12 @@ private final class ToolbarPillButton: NSButton {
     }
 
     override var intrinsicContentSize: NSSize {
-        let base = super.intrinsicContentSize
-        return NSSize(width: base.width + 18, height: bounds.height > 0 ? bounds.height : 26)
+        let attr = attributedTitle
+        let textW = title.isEmpty ? 0 : ceil(attr.size().width)
+        let imgW = image.map { ceil($0.size.width) } ?? 0
+        let gap: CGFloat = (image != nil && !title.isEmpty) ? 5.0 : 0.0
+        let hPad: CGFloat = pillHeight <= 21 ? 9.0 : (pillHeight <= 24 ? 10.5 : 12.0)
+        return NSSize(width: max(pillHeight, imgW + gap + textW + hPad * 2), height: pillHeight)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1410,25 +1466,29 @@ private final class ToolbarPillButton: NSButton {
 
     private func updateAppearance() {
         guard let layer else { return }
+        let pillFont = font ?? .systemFont(ofSize: pillHeight <= 23 ? 11 : 11.5, weight: .semibold)
         if isAccent || isToolHighlighted {
             layer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(isHovered ? 1.0 : 0.88).cgColor
             layer.borderWidth = 1
             layer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
             contentTintColor = .white
+            (cell as? CenteredPillButtonCell)?.pillTintColor = .white
             attributedTitle = NSAttributedString(
                 string: title,
-                attributes: [.font: font ?? .systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.white]
+                attributes: [.font: pillFont, .foregroundColor: NSColor.white]
             )
         } else {
             layer.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.16 : 0.09).cgColor
             layer.borderWidth = 1
             layer.borderColor = NSColor.white.withAlphaComponent(0.11).cgColor
             contentTintColor = .labelColor
+            (cell as? CenteredPillButtonCell)?.pillTintColor = .labelColor
             attributedTitle = NSAttributedString(
                 string: title,
-                attributes: [.font: font ?? .systemFont(ofSize: 11.5, weight: .semibold), .foregroundColor: NSColor.labelColor]
+                attributes: [.font: pillFont, .foregroundColor: NSColor.labelColor]
             )
         }
+        needsDisplay = true
     }
 }
 

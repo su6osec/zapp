@@ -17,6 +17,7 @@
 		4FA8CE2CB28A0D99B519103A /* AreaOverlayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */; };
 		7F7DFEA29FD3D75C58964FE8 /* ScrollingStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */; };
 		D7F0D8DE315CA02916646369 /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */; };
+		9A3F7C21B84D5E60F12A8B34 /* RecordingSourcePill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D8E1B65A9C27F30E5B7D419 /* RecordingSourcePill.swift */; };
 		2DAD2D8EF30093577EF6C535 /* ColorAndRulerMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6424DB8FEBA42C6EE183FF9E /* ColorAndRulerMath.swift */; };
 		0430F43DD4A3FAABF8790EAF /* VisionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F297915D64DA67896F9D550 /* VisionEngine.swift */; };
 		FFEB5690A29DFF4348591855 /* AnnotationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCF6328CD275783CE8A88BE7 /* AnnotationModels.swift */; };
@@ -63,6 +64,7 @@
 		D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AreaOverlayController.swift"; path = "Zapp/Capture/AreaOverlayController.swift"; sourceTree = "<group>"; };
 		2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScrollingStitcher.swift"; path = "Zapp/Capture/ScrollingStitcher.swift"; sourceTree = "<group>"; };
 		6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ScreenRecorder.swift"; path = "Zapp/Capture/ScreenRecorder.swift"; sourceTree = "<group>"; };
+		4D8E1B65A9C27F30E5B7D419 /* RecordingSourcePill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RecordingSourcePill.swift"; path = "Zapp/Capture/RecordingSourcePill.swift"; sourceTree = "<group>"; };
 		6424DB8FEBA42C6EE183FF9E /* ColorAndRulerMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ColorAndRulerMath.swift"; path = "Zapp/Vision/ColorAndRulerMath.swift"; sourceTree = "<group>"; };
 		6F297915D64DA67896F9D550 /* VisionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VisionEngine.swift"; path = "Zapp/Vision/VisionEngine.swift"; sourceTree = "<group>"; };
 		DCF6328CD275783CE8A88BE7 /* AnnotationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AnnotationModels.swift"; path = "Zapp/Editor/AnnotationModels.swift"; sourceTree = "<group>"; };
@@ -171,6 +173,7 @@
 				D9FA27BB724B48E3D66A99DE /* AreaOverlayController.swift */,
 				2461A36167C4599778F6BB46 /* ScrollingStitcher.swift */,
 				6C32F8636BBC195E38F5398C /* ScreenRecorder.swift */,
+				4D8E1B65A9C27F30E5B7D419 /* RecordingSourcePill.swift */,
 				B11111111111111111111103 /* WebcamBubbleController.swift */,
 			);
 			name = Capture;
@@ -353,6 +356,7 @@
 				4FA8CE2CB28A0D99B519103A /* AreaOverlayController.swift in Sources */,
 				7F7DFEA29FD3D75C58964FE8 /* ScrollingStitcher.swift in Sources */,
 				D7F0D8DE315CA02916646369 /* ScreenRecorder.swift in Sources */,
+				9A3F7C21B84D5E60F12A8B34 /* RecordingSourcePill.swift in Sources */,
 				2DAD2D8EF30093577EF6C535 /* ColorAndRulerMath.swift in Sources */,
 				0430F43DD4A3FAABF8790EAF /* VisionEngine.swift in Sources */,
 				FFEB5690A29DFF4348591855 /* AnnotationModels.swift in Sources */,
@@ -425,7 +429,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Zapp/Resources/Zapp.entitlements;
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_IDENTITY = "Zapp Code Signing";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -446,7 +450,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Zapp/Resources/Zapp.entitlements;
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_IDENTITY = "Zapp Code Signing";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;

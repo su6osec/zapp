@@ -115,7 +115,19 @@ final class CaptureEngine {
             self.activeRecorder = nil
             return
         }
-        beginOverlayCapture(mode: .record)
+        // Ask what to record instead of guessing: the pill offers Full Screen / Window / Area
+        // plus the mic, audio, countdown and quality toggles before anything starts.
+        RecordingSourcePill.shared.show { [weak self] source in
+            guard let self else { return }
+            switch source {
+            case .fullScreen:
+                self.captureRecordFullscreen()
+            case .window:
+                self.beginOverlayCapture(mode: .recordWindow)
+            case .area:
+                self.beginOverlayCapture(mode: .record)
+            }
+        }
     }
 
     func captureRecordWindow() {

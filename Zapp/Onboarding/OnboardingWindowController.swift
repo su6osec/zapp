@@ -12,6 +12,7 @@ private final class OnboardingNavigationState: ObservableObject {
 
 final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     static let shared = OnboardingWindowController()
+    private(set) static var isWindowVisible = false
     private let navState = OnboardingNavigationState()
 
     private init() {
@@ -21,7 +22,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             OnboardingWindowController.shared.close()
         })
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 640, height: 590),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 548),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -33,7 +34,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         win.backgroundColor = .clear
         win.hasShadow = true
         win.hidesOnDeactivate = false
-        win.minSize = NSSize(width: 640, height: 588)
+        win.minSize = NSSize(width: 780, height: 548)
         win.contentViewController = hosting
         super.init(window: win)
         win.delegate = self
@@ -48,12 +49,14 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        Self.isWindowVisible = false
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
         }
     }
 
     func show(initialStep: Int? = nil) {
+        Self.isWindowVisible = true
         if let initialStep {
             navState.step = min(max(initialStep, 0), 3)
         }
@@ -142,7 +145,16 @@ private final class PermissionsMonitor: ObservableObject {
 
     /// Clears stale macOS TCC entries for *ungranted* services once per installed binary build
     /// using Apple's documented `/usr/bin/tccutil`, preventing stuck ON toggles from older builds.
+    ///
+    /// This only ever runs when Zapp is launched from the copy LaunchServices has registered for
+    /// its bundle ID. `tccutil reset <service> <bundleID>` is keyed by **bundle ID**, not by path,
+    /// so a secondary copy (an Xcode/DerivedData build, a DMG, an archive unpacked to Downloads)
+    /// reports `preflight == false` for permissions that are validly granted to the installed copy.
+    /// Running the reset from such a copy would silently revoke the user's real grants — which is
+    /// exactly how a working install lost its Accessibility permission.
     func resetStalePermissionsForNewBinaryIfNeeded() {
+        guard Self.isRunningFromRegisteredInstall else { return }
+
         let stamp = Self.currentBinaryStamp()
         let prev = UserDefaults.standard.string(forKey: Self.resetStampKey)
         guard prev != stamp else { return }
@@ -153,19 +165,38 @@ private final class PermissionsMonitor: ObservableObject {
         resetUngrantedPermissionsViaTCCUtil(announceResult: false)
     }
 
+    /// True when `Bundle.main` is the app LaunchServices would launch for this bundle ID.
+    static var isRunningFromRegisteredInstall: Bool {
+        guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else { return false }
+        let local = Bundle.main.bundleURL.standardizedFileURL.path
+        // Nothing registered yet (first ever launch): the copy we are running *is* the install.
+        guard let registered = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return local.hasSuffix(".app")
+        }
+        return registered.standardizedFileURL.path == local
+    }
+
     func resetStalePermissionsManually() {
+        UserDefaults.standard.removeObject(forKey: "lastResetBinarySignature")
+        UserDefaults.standard.set(false, forKey: "resumeOnboardingAfterPermissions")
+        screenRecordingPrompted = false
+        accessibilityPrompted = false
+        screenRecordingNeedsSettings = false
+        accessibilityNeedsSettings = false
         refresh()
         resetUngrantedPermissionsViaTCCUtil(announceResult: true)
     }
 
     private func resetUngrantedPermissionsViaTCCUtil(announceResult: Bool) {
         guard let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty else { return }
-        let resetAll = !hasScreenRecording && !hasAccessibility && !hasCamera && !hasMicrophone
-        let services: [String]
-        if resetAll {
-            services = ["All"]
+
+        // Only ever name the specific services this app actually inspects.
+        // When user explicitly clicks Reset Toggles, reset all 4 app permission toggles so
+        // stale ON toggles left by an earlier install clear cleanly.
+        var list: [String] = []
+        if announceResult {
+            list = ["ScreenCapture", "Accessibility", "PostEvent", "Camera", "Microphone"]
         } else {
-            var list: [String] = []
             if !hasScreenRecording { list.append("ScreenCapture") }
             if !hasAccessibility {
                 list.append("Accessibility")
@@ -173,8 +204,8 @@ private final class PermissionsMonitor: ObservableObject {
             }
             if !hasCamera && cameraNeedsSettings { list.append("Camera") }
             if !hasMicrophone && microphoneNeedsSettings { list.append("Microphone") }
-            services = list
         }
+        let services = list
         guard !services.isEmpty else { return }
 
         if !hasScreenRecording {
@@ -420,7 +451,18 @@ private struct OnboardingWizardView: View {
         nonmutating set { navState.step = newValue }
     }
 
-    private let stepTitles = ["Welcome", "Permissions", "Shortcuts", "Preferences"]
+    private struct StepMeta {
+        let title: String
+        let subtitle: String
+        let symbol: String
+    }
+
+    private let steps: [StepMeta] = [
+        StepMeta(title: "Overview", subtitle: "Quick capabilities", symbol: "app.badge"),
+        StepMeta(title: "Permissions", subtitle: "Access order", symbol: "checkmark.shield"),
+        StepMeta(title: "Shortcuts", subtitle: "Global hotkeys", symbol: "command"),
+        StepMeta(title: "Preferences", subtitle: "Save & launch", symbol: "slider.horizontal.3"),
+    ]
 
     private var canContinueCurrentStep: Bool {
         if step == 1 {
@@ -429,10 +471,19 @@ private struct OnboardingWizardView: View {
         return true
     }
 
+    private var requiredPermissionsGranted: Bool {
+        permissions.hasScreenRecording && permissions.hasAccessibility
+    }
+
+    private func canSelectStep(_ idx: Int) -> Bool {
+        if idx == step || idx == 0 || idx == 1 { return true }
+        return requiredPermissionsGranted || idx <= step
+    }
+
     private func advanceStep() {
         permissions.refresh()
-        withAnimation(.easeInOut(duration: 0.22)) {
-            if step == 0 && permissions.hasScreenRecording && permissions.hasAccessibility {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if step == 0 && requiredPermissionsGranted {
                 step = 2
             } else {
                 step += 1
@@ -456,137 +507,155 @@ private struct OnboardingWizardView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Minimal Native Stepper Bar
-            HStack(spacing: 8) {
-                ForEach(0..<stepTitles.count, id: \.self) { idx in
-                    HStack(spacing: 6) {
-                        ZStack {
-                            Circle()
-                                .fill(
-                                    idx == step
-                                        ? Color.accentColor
-                                        : (idx < step ? Color.green : Color.secondary.opacity(0.24))
-                                )
-                                .frame(width: 20, height: 20)
-
-                            Text(idx < step ? "✓" : "\(idx + 1)")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(idx <= step ? .white : .secondary)
-                        }
-                        Text(stepTitles[idx])
-                            .font(.system(size: 12.5, weight: idx == step ? .semibold : .regular))
-                            .foregroundColor(idx == step ? .primary : .secondary)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    if idx < stepTitles.count - 1 {
-                        Rectangle()
-                            .fill(idx < step ? Color.green.opacity(0.6) : Color.primary.opacity(0.14))
-                            .frame(height: 1)
-                            .frame(maxWidth: .infinity)
+        HStack(spacing: 0) {
+            // Left Frosted macOS Sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 34, height: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Zapp")
+                            .font(.system(size: 14.5, weight: .semibold))
+                        Text("Setup Guide")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
                     }
                 }
-            }
-            .padding(.horizontal, 28)
-            .padding(.top, 12)
-            .padding(.bottom, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 40)
+                .padding(.bottom, 18)
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.10))
-                .frame(height: 1)
-
-            // Main Step Content
-            Group {
-                switch step {
-                case 0:
-                    WelcomeHeroStep()
-                case 1:
-                    permissionsStep
-                case 2:
-                    shortcutsStep
-                default:
-                    saveFlowStep
+                VStack(spacing: 4) {
+                    ForEach(0..<steps.count, id: \.self) { idx in
+                        sidebarRow(idx: idx, item: steps[idx])
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, 30)
-            .padding(.vertical, 16)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.10))
-                .frame(height: 1)
-
-            // Always-Visible Footer Bar
-            HStack(spacing: 10) {
-                if step > 0 {
-                    Button("Back") {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            if step == 2 && permissions.hasScreenRecording && permissions.hasAccessibility {
-                                step = 0
-                            } else {
-                                step -= 1
-                            }
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                if step == 1 && !canContinueCurrentStep {
-                    Button("Relaunch Zapp") {
-                        relaunchApp()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("Reset Toggles") {
-                        permissions.resetStalePermissionsManually()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Runs `tccutil reset` on ungranted permissions to clear stale toggles from an older build")
-
-                    Button("System Settings…") {
-                        let pane = !permissions.hasScreenRecording ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
-                        permissions.openPrivacySettings(pane: pane)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
+                .padding(.horizontal, 10)
 
                 Spacer()
 
-                if step < 3 {
-                    Button {
-                        advanceStep()
-                    } label: {
-                        Text(step == 0 ? "Get Started" : "Continue")
-                            .frame(minWidth: 92)
+                // Compact live permission readiness summary in sidebar footer
+                VStack(alignment: .leading, spacing: 6) {
+                    Divider().opacity(0.4)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(permissions.hasAccessibility ? Color.green : Color.orange)
+                            .frame(width: 6.5, height: 6.5)
+                        Text("Accessibility")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(permissions.hasAccessibility ? "Ready" : "Pending")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(permissions.hasAccessibility ? .green : .secondary)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .disabled(!canContinueCurrentStep)
-                } else {
-                    Button {
-                        settings.hasCompletedOnboarding = true
-                        NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
-                        onFinish()
-                    } label: {
-                        Text("Finish Setup")
-                            .frame(minWidth: 96)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(permissions.hasScreenRecording ? Color.green : Color.orange)
+                            .frame(width: 6.5, height: 6.5)
+                        Text("Screen Capture")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(permissions.hasScreenRecording ? "Ready" : "Pending")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(permissions.hasScreenRecording ? .green : .secondary)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    Text("Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0")")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary.opacity(0.75))
+                        .padding(.top, 4)
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 14)
+            .frame(width: 214)
+            .frame(maxHeight: .infinity)
+            .background(
+                VisualEffectBackground(material: .sidebar, blendingMode: .behindWindow)
+                    .ignoresSafeArea()
+            )
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.11))
+                .frame(width: 0.5)
+
+            // Right Frosted Detail Content Pane
+            VStack(spacing: 0) {
+                Group {
+                    switch step {
+                    case 0:
+                        WelcomeHeroStep()
+                    case 1:
+                        permissionsStep
+                    case 2:
+                        shortcutsStep
+                    default:
+                        saveFlowStep
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(.horizontal, 26)
+                .padding(.top, 26)
+                .padding(.bottom, 16)
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.10))
+                    .frame(height: 0.5)
+
+                // Docked Bottom Bar
+                HStack(spacing: 8) {
+                    if step > 0 {
+                        Button("Back") {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                if step == 2 && requiredPermissionsGranted {
+                                    step = 0
+                                } else {
+                                    step -= 1
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    Spacer()
+
+                    if step < 3 {
+                        Button {
+                            advanceStep()
+                        } label: {
+                            Text(step == 0 ? "Get Started" : "Continue")
+                                .frame(minWidth: 90)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(!canContinueCurrentStep)
+                    } else {
+                        Button {
+                            settings.hasCompletedOnboarding = true
+                            NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
+                            onFinish()
+                        } label: {
+                            Text("Finish Setup")
+                                .frame(minWidth: 96)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 13)
+                .background(Color.primary.opacity(0.025))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                VisualEffectBackground(material: .underWindowBackground, blendingMode: .behindWindow)
+                    .ignoresSafeArea()
+            )
         }
-        .frame(width: 640, height: 558)
-        .background(
-            VisualEffectBackground(material: .underWindowBackground, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-        )
+        .frame(width: 780, height: 548)
         .onAppear {
             permissions.resetStalePermissionsForNewBinaryIfNeeded()
             permissions.startPolling()
@@ -603,7 +672,7 @@ private struct OnboardingWizardView: View {
         .onChange(of: permissions.allGranted) { _, allGranted in
             if step == 1 && allGranted {
                 UserDefaults.standard.set(false, forKey: "resumeOnboardingAfterPermissions")
-                withAnimation(.easeInOut(duration: 0.22)) {
+                withAnimation(.easeInOut(duration: 0.2)) {
                     step = 2
                 }
             }
@@ -611,71 +680,130 @@ private struct OnboardingWizardView: View {
         .onDisappear { permissions.stopPolling() }
     }
 
-    // MARK: - Step 2: Permissions
+    private func sidebarRow(idx: Int, item: StepMeta) -> some View {
+        let selected = idx == step
+        let completed = idx < step || (idx == 1 && requiredPermissionsGranted)
+        let allowed = canSelectStep(idx)
+
+        return Button {
+            guard allowed else { return }
+            withAnimation(.easeInOut(duration: 0.16)) {
+                step = idx
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: completed && !selected ? "checkmark.circle.fill" : item.symbol)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundColor(
+                        selected ? .accentColor : (completed ? .green : .secondary)
+                    )
+                    .frame(width: 18)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.title)
+                        .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                        .foregroundColor(allowed ? .primary : .secondary.opacity(0.55))
+                    Text(item.subtitle)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary.opacity(allowed ? 0.85 : 0.45))
+                }
+
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Color.primary.opacity(0.09) : Color.clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!allowed)
+    }
+
+    // MARK: - Step 2: Permissions (Instant First, Screen Recording LAST)
 
     private var permissionsStep: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Permissions")
-                .font(.title2.bold())
-            Text("Grant screen capture, control, camera, and microphone access for all features.")
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-
-            if !permissions.hasScreenRecording {
-                permissionRow(
-                    symbol: "rectangle.dashed.badge.record",
-                    title: "Screen Recording (Required)",
-                    detail: permissions.screenRecordingNeedsSettings
-                        ? "Enable Zapp in Screen Recording. If Zapp is already ON from an older build, remove it (–), re-add it, and click Relaunch Zapp."
-                        : "Capture areas, windows, scrolling pages, and screen video.",
-                    buttonTitle: permissions.screenRecordingNeedsSettings ? "Open Settings" : "Grant",
-                    action: { permissions.requestScreenRecording() }
-                )
-            } else {
-                grantedStatusRow("Screen Recording enabled")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Permissions")
+                        .font(.system(size: 20, weight: .bold))
+                    Text("Enable permissions below; Screen Recording last.")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button {
+                    permissions.resetStalePermissionsManually()
+                } label: {
+                    Label("Reset Toggles", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Reset stale permission toggles and settings from a previous Zapp install")
             }
 
-            if !permissions.hasAccessibility {
-                permissionRow(
-                    symbol: "hand.raised.circle",
-                    title: "Accessibility / Device Control (Required)",
-                    detail: permissions.accessibilityNeedsSettings
-                        ? "Enable Zapp in Accessibility. If Zapp is already ON from an older build, remove it with (–) and re-enable it."
-                        : "Required for scrolling capture and global keyboard shortcuts.",
-                    buttonTitle: permissions.accessibilityNeedsSettings ? "Open Settings" : "Grant",
-                    action: { permissions.requestAccessibility() }
-                )
-            } else {
-                grantedStatusRow("Accessibility / Device Control enabled")
-            }
+            VStack(spacing: 8) {
+                // Camera
+                if !permissions.hasCamera {
+                    permissionRow(
+                        symbol: "video.circle",
+                        title: "Camera",
+                        detail: "Face Cam overlay during recordings.",
+                        buttonTitle: permissions.cameraNeedsSettings ? "Open Settings" : "Grant",
+                        isRestartWarning: false,
+                        action: { permissions.requestCamera() }
+                    )
+                } else {
+                    grantedStatusRow("Camera enabled")
+                }
 
-            if !permissions.hasCamera {
-                permissionRow(
-                    symbol: "video.circle",
-                    title: "Camera (Face Cam)",
-                    detail: permissions.cameraNeedsSettings
-                        ? "Enable Zapp in Privacy & Security → Camera to use shaped Face Cam overlays."
-                        : "Show your camera in circles, cards, or custom shapes during recordings.",
-                    buttonTitle: permissions.cameraNeedsSettings ? "Open Settings" : "Grant",
-                    action: { permissions.requestCamera() }
-                )
-            } else {
-                grantedStatusRow("Camera enabled")
-            }
+                // Microphone
+                if !permissions.hasMicrophone {
+                    permissionRow(
+                        symbol: "mic.circle",
+                        title: "Microphone",
+                        detail: "Record voice with screen audio.",
+                        buttonTitle: permissions.microphoneNeedsSettings ? "Open Settings" : "Grant",
+                        isRestartWarning: false,
+                        action: { permissions.requestMicrophone() }
+                    )
+                } else {
+                    grantedStatusRow("Microphone enabled")
+                }
 
-            if !permissions.hasMicrophone {
-                permissionRow(
-                    symbol: "mic.circle",
-                    title: "Microphone (Voice Audio)",
-                    detail: permissions.microphoneNeedsSettings
-                        ? "Enable Zapp in Privacy & Security → Microphone to record voice narration."
-                        : "Record your microphone alongside system audio in screen videos.",
-                    buttonTitle: permissions.microphoneNeedsSettings ? "Open Settings" : "Grant",
-                    action: { permissions.requestMicrophone() }
-                )
-            } else {
-                grantedStatusRow("Microphone enabled")
+                // Accessibility
+                if !permissions.hasAccessibility {
+                    permissionRow(
+                        symbol: "hand.raised.circle",
+                        title: "Accessibility",
+                        detail: "Scrolling capture and global shortcuts.",
+                        buttonTitle: permissions.accessibilityNeedsSettings ? "Open Settings" : "Grant",
+                        isRestartWarning: false,
+                        action: { permissions.requestAccessibility() }
+                    )
+                } else {
+                    grantedStatusRow("Accessibility enabled")
+                }
+
+                // Screen Recording (LAST — prompts Zapp quit & reopen)
+                if !permissions.hasScreenRecording {
+                    permissionRow(
+                        symbol: "rectangle.dashed.badge.record",
+                        title: "Screen Recording",
+                        detail: "Capture screen, windows, and video.",
+                        buttonTitle: permissions.screenRecordingNeedsSettings ? "Open Settings" : "Grant",
+                        isRestartWarning: true,
+                        action: { permissions.requestScreenRecording() }
+                    )
+                } else {
+                    grantedStatusRow("Screen Recording enabled")
+                }
             }
+            .padding(.top, 2)
 
             if let msg = permissions.resetStatusMessage {
                 Text(msg)
@@ -691,19 +819,20 @@ private struct OnboardingWizardView: View {
     private func grantedStatusRow(_ title: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14))
                 .foregroundColor(.green)
             Text(title)
-                .font(.subheadline.weight(.medium))
+                .font(.system(size: 12.5, weight: .medium))
             Spacer()
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(Color.green.opacity(0.10))
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8.5)
+        .background(Color.green.opacity(0.09))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.green.opacity(0.32), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                .stroke(Color.green.opacity(0.28), lineWidth: 0.75)
         )
-        .cornerRadius(10)
+        .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
     }
 
     private func permissionRow(
@@ -711,33 +840,36 @@ private struct OnboardingWizardView: View {
         title: String,
         detail: String,
         buttonTitle: String,
+        isRestartWarning: Bool,
         action: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 21))
-                .foregroundColor(.accentColor)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundColor(isRestartWarning ? .orange : .accentColor)
                 .frame(width: 26)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.subheadline.weight(.semibold))
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
                 Text(detail)
-                    .font(.caption)
+                    .font(.system(size: 11))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            Spacer(minLength: 6)
             Button(buttonTitle, action: action)
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
         .background(.ultraThinMaterial)
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(isRestartWarning ? Color.orange.opacity(0.32) : Color.primary.opacity(0.11), lineWidth: 0.75)
         )
-        .cornerRadius(10)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
     // MARK: - Step 3: Shortcuts
@@ -747,9 +879,9 @@ private struct OnboardingWizardView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Shortcuts")
-                        .font(.title2.bold())
-                    Text("Click any shortcut field to customize, or keep the defaults.")
-                        .font(.caption)
+                        .font(.system(size: 20, weight: .bold))
+                    Text("Click any shortcut field to customize, or keep defaults.")
+                        .font(.system(size: 12))
                         .foregroundColor(.secondary)
                 }
                 Spacer()
@@ -777,12 +909,13 @@ private struct OnboardingWizardView: View {
                 ], id: \.self) { action in
                     HStack {
                         Text(action.title)
+                            .font(.system(size: 12.5))
                         Spacer()
                         HotkeyRecorderField(binding: Binding(
                             get: { settings.binding(for: action) },
                             set: { settings.setBinding($0, for: action) }
                         ))
-                        .frame(width: 145)
+                        .frame(width: 142)
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -790,10 +923,10 @@ private struct OnboardingWizardView: View {
             .scrollContentBackground(.hidden)
             .background(.ultraThinMaterial)
             .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(Color.primary.opacity(0.11), lineWidth: 0.75)
             )
-            .cornerRadius(10)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
     }
 
@@ -801,49 +934,85 @@ private struct OnboardingWizardView: View {
 
     private var saveFlowStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Preferences")
-                .font(.title2.bold())
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Preferences")
+                    .font(.system(size: 20, weight: .bold))
+                Text("Configure where captures go and how Zapp behaves.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+            }
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Save Folder")
-                    .font(.headline)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Save Folder")
+                        .font(.system(size: 12.5, weight: .semibold))
+                    HStack(spacing: 8) {
+                        Text(settings.saveFolderDisplayPath)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.primary.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        Button("Choose…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = false
+                            panel.canChooseDirectories = true
+                            panel.canCreateDirectories = true
+                            if panel.runModal() == .OK, let url = panel.url {
+                                try? settings.setSaveFolderURL(url)
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(14)
+
+                Divider().opacity(0.45)
+
                 HStack {
-                    Text(settings.saveFolderDisplayPath)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.ultraThinMaterial)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
-                        )
-                        .cornerRadius(8)
-                    Button("Choose…") {
-                        let panel = NSOpenPanel()
-                        panel.canChooseFiles = false
-                        panel.canChooseDirectories = true
-                        panel.canCreateDirectories = true
-                        if panel.runModal() == .OK, let url = panel.url {
-                            try? settings.setSaveFolderURL(url)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Esc Key Action")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("Behavior when pressing Escape in the preview editor.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $settings.escBehavior) {
+                        ForEach(EscBehavior.allCases) { b in
+                            Text(b.title).tag(b)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 190)
                 }
-            }
+                .padding(14)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Esc Key Action")
-                    .font(.headline)
-                Picker("", selection: $settings.escBehavior) {
-                    ForEach(EscBehavior.allCases) { b in
-                        Text(b.title).tag(b)
-                    }
-                }
-                .labelsHidden()
-            }
+                Divider().opacity(0.45)
 
-            Toggle("Show preview thumbnail after capture", isOn: $settings.showPreviewThumbnail)
-            Toggle("Launch at login", isOn: $settings.launchAtLogin)
+                Toggle("Show preview thumbnail after capture", isOn: $settings.showPreviewThumbnail)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+
+                Divider().opacity(0.45)
+
+                Toggle("Launch at login", isOn: $settings.launchAtLogin)
+                    .font(.system(size: 12.5))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+            }
+            .background(.ultraThinMaterial)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.11), lineWidth: 0.75)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             Spacer()
         }
@@ -854,53 +1023,70 @@ private struct OnboardingWizardView: View {
 
 private struct WelcomeHeroStep: View {
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 4)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 54, height: 54)
 
-            // Static App Icon — zero background glow, zero animation
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 72, height: 72)
-
-            VStack(spacing: 4) {
-                Text("Welcome to Zapp")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundColor(.primary)
-
-                Text("Native screenshot, recording, and clipboard utility for macOS.")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Welcome to Zapp")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(.primary)
+                    Text("Fast, native capture, annotation, recording, and clipboard workspace for macOS.")
+                        .font(.system(size: 12.5))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(spacing: 0) {
                 NativeFeatureRow(
                     symbol: "viewfinder",
-                    title: "Capture & Scroll",
-                    detail: "Area, window, fullscreen, scrolling capture, and Apple Vision OCR."
+                    title: "Capture & Scrolling Stitch",
+                    detail: "Area, window, fullscreen, vertical scrolling capture, and Apple Vision OCR."
                 )
+                Divider().opacity(0.42).padding(.leading, 48)
                 NativeFeatureRow(
-                    symbol: "video",
-                    title: "Record with Face Cam",
-                    detail: "60fps MP4 or GIF with system audio, shaped camera overlay, and trimming."
+                    symbol: "record.circle",
+                    title: "60fps Record with Live Tools",
+                    detail: "MP4 or GIF recording with Face Cam, live arrows, shapes, step counters, and trim."
                 )
-                NativeFeatureRow(
-                    symbol: "list.clipboard",
-                    title: "Clipboard Clips",
-                    detail: "Save copied text, links, images, or docs and click any clip to copy."
-                )
+                Divider().opacity(0.42).padding(.leading, 48)
                 NativeFeatureRow(
                     symbol: "pencil.and.outline",
-                    title: "Annotate & Inspect",
-                    detail: "Arrows, callouts, slice cutouts, redaction, backdrops, and pixel loupe."
+                    title: "Clean Editor & Chrome Frames",
+                    detail: "Frameless or macOS window chrome, crop, slices, redaction, and 3x pixel loupe."
+                )
+                Divider().opacity(0.42).padding(.leading, 48)
+                NativeFeatureRow(
+                    symbol: "list.clipboard",
+                    title: "Clipboard Clips & OCR Library",
+                    detail: "Instant searchable capture history and saved text, images, links, or documents."
                 )
             }
-            .frame(maxWidth: 480, alignment: .leading)
-            .padding(.top, 4)
+            .background(.ultraThinMaterial)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.primary.opacity(0.11), lineWidth: 0.75)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-            Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                Text("Everything runs locally on your Mac — zero cloud uploads or telemetry.")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.top, 2)
+
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -910,22 +1096,25 @@ private struct NativeFeatureRow: View {
     let detail: String
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 19, weight: .regular))
+                .font(.system(size: 17, weight: .regular))
                 .foregroundColor(.accentColor)
-                .frame(width: 26, height: 26, alignment: .center)
+                .frame(width: 24, height: 24, alignment: .center)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.primary)
 
                 Text(detail)
-                    .font(.system(size: 12))
+                    .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11.5)
     }
 }

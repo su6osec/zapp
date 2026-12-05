@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         DistributedNotificationCenter.default().addObserver(
             self,
             selector: #selector(handleExternalShowOnboarding),
-            name: Notification.Name("com.opensource.zapp.showOnboarding"),
+            name: Notification.Name("com.opensource.zapp.reopen"),
             object: nil
         )
 
@@ -202,8 +202,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 return
             }
 
+            isAllowingQuit = true
             DistributedNotificationCenter.default().post(
-                name: Notification.Name("com.opensource.zapp.showOnboarding"),
+                name: Notification.Name("com.opensource.zapp.reopen"),
                 object: nil
             )
             existing.activate(options: [.activateAllWindows])
@@ -214,6 +215,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func handleExternalShowOnboarding() {
         if !AppSettings.shared.isSetupComplete {
             showOnboardingWizard()
+        } else {
+            // A normal (setup-complete) user who re-opens Zapp from Finder has no windows and no
+            // Dock icon in accessory mode — surface the editor instead of showing nothing.
+            CaptureEngine.shared.bringEditorToFrontOrOpenLatest()
         }
     }
 
@@ -234,11 +239,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func recordingStateChanged() {
-        updateStatusBarAppearance()
+        // A user with "Show Menu Bar Icon" off still needs the item to appear while recording
+        // (timer, pause/stop) and to surface an available update — so re-evaluate visibility.
+        updateStatusBarVisibility()
     }
 
     @objc private func updateStateChanged() {
-        updateStatusBarAppearance()
+        updateStatusBarVisibility()
     }
 
     @objc private func prepareForUpdateRelaunch() {
@@ -478,7 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         // Section 2: Screen Recording
         addSectionHeader("Recording")
-        addMenuItem("Record Area…", action: #selector(menuCaptureRecord), hotkey: .quickRecord, symbol: "record.circle")
+        addMenuItem("Record Screen…", action: #selector(menuCaptureRecord), hotkey: .quickRecord, symbol: "record.circle")
         addMenuItem("Record Window…", action: #selector(menuRecordWindow), hotkey: nil, symbol: "macwindow.badge.plus")
         addMenuItem("Record Fullscreen", action: #selector(menuRecordFullscreen), hotkey: nil, symbol: "display")
 
@@ -593,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func updateActivationPolicy() {
-        let onboardingVisible = OnboardingWindowController.shared.window?.isVisible == true
+        let onboardingVisible = OnboardingWindowController.isWindowVisible
         let editorRegular = AppSettings.shared.showDockIconWhenActive && CaptureEngine.shared.hasOpenEditors
         let shouldBeRegular = onboardingVisible || editorRegular
         let target: NSApplication.ActivationPolicy = shouldBeRegular ? .regular : .accessory

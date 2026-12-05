@@ -20,9 +20,15 @@ enum URLSchemeRouter {
         }
 
         let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let params = Dictionary(uniqueKeysWithValues: queryItems.compactMap { item in
-            item.value.map { (item.name.lowercased(), $0) }
-        })
+        // Never use `Dictionary(uniqueKeysWithValues:)` here: repeated query keys are a
+        // precondition fatal error, and `zapp://` is a registered scheme, so any webpage or
+        // other app can crash the app by posting `zapp://open?path=a&path=b`. Last-wins is safe.
+        var params: [String: String] = [:]
+        for item in queryItems {
+            if let value = item.value {
+                params[item.name.lowercased()] = value
+            }
+        }
 
         switch command {
         case "area", "capture":

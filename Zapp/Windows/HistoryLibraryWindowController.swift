@@ -360,12 +360,11 @@ private struct HistoryCardView: View {
                     .foregroundColor(.secondary)
             }
 
-            if !item.ocrText.isEmpty {
-                Text(item.ocrText)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-            }
+            Text(item.ocrText.isEmpty ? "No text recognized" : item.ocrText.replacingOccurrences(of: "\n", with: " "))
+                .font(.caption2)
+                .foregroundColor(item.ocrText.isEmpty ? .secondary.opacity(0.45) : .secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
             HStack(spacing: 6) {
                 Button("Edit", action: onEdit).controlSize(.mini).buttonStyle(.borderedProminent)
