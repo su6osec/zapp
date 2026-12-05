@@ -13,9 +13,22 @@
   </p>
   <p>
     <a href="https://github.com/su6osec/zapp/releases/latest">Download Zapp.dmg</a> •
+    <a href="#preview">Preview</a> •
     <a href="#key-features">Features</a> •
     <a href="#default-keyboard-shortcuts">Shortcuts</a> •
     <a href="#building-from-source">Build from Source</a>
+  </p>
+</div>
+
+---
+
+## Preview
+
+<div align="center">
+  <img src="Resources/Preview/zapp-preview.gif" width="840" alt="Zapp macOS screenshot, annotation, slice cutout, screen recording, and studio preview" />
+  <p>
+    <a href="Resources/Preview/zapp-preview.mp4"><strong>Watch HD Preview Video (MP4)</strong></a> •
+    <a href="https://github.com/su6osec/zapp/releases/latest"><strong>Download Latest Release</strong></a>
   </p>
 </div>
 
@@ -38,16 +51,16 @@ Mac users shouldn't have to pay monthly subscriptions or install five separate h
 
 ### Screenshots & Precision Capture (`ScreenCaptureKit`)
 - **Area Capture (`⌃⇧A`):** Instant display freeze with a floating Quick Action Bar (`Edit`, `⌘C` Copy, `⌘S` Save, `Pin`, `OCR`, `Scroll`, `Rec`), pixel-grid loupe (`L`), `10×` zoom (`Z`), slow-precision drag (`⌘`), 1:1 square lock (`⇧`), and `1px` `WASD`/Arrow nudging.
-- **Window & Fullscreen Capture (`⌃⇧W` / `⌃⇧F`):** Transparent native shadows, shadowless trim, solid color backdrop, or desktop wallpaper framing.
+- **Window & Desktop UI Capture (`⌃⇧W` / `⌃⇧F`):** Captures windows cleanly with active colorful traffic lights (`red`, `yellow`, `green`), plus Dock, Menu Bar, Notification Center, and desktop widgets—or switch to shadowless trim, backdrop, or wallpaper framing.
 - **Scrolling Capture (`⌃⇧S`):** Auto-scrolls and stitches long pages, docs, or chats seamlessly using `Accelerate/vDSP` row matching (up to 200,000px tall).
-- **Floating Draggable Preview HUD:** Drag a screenshot thumbnail directly into Slack, Notes, Mail, or Finder—or single-click to annotate.
+- **Floating Draggable Preview HUD:** Drag a screenshot thumbnail directly into Slack, Notes, Mail, or Finder—or click to annotate (`⌘C` / `⌘S` auto-hides the preview window cleanly after copy/save).
 
 ### Screen Recording & Trimming Studio (`⌃⇧R`)
-- **Record Area, Window, or Fullscreen:** 60fps H.264 MP4 or animated GIF.
-- **System Audio + Microphone Mixing:** Mixes your microphone cleanly alongside desktop audio into a single universally playable MP4 track.
-- **Floating Recording HUD (Excluded from Video):** Live timer, Pause/Resume, Mic Mute/Unmute, Live Screen Drawing Pen, Face Cam toggle, and Stop—automatically excluded from the final recording.
-- **3-2-1 Countdown & Shaped Face Cam Bubble:** Optional `Esc`-cancellable countdown plus 8 webcam shapes (Circle, Squircle, Capsule, 16:9 Studio, Hexagon, Diamond, Arch, Blob) with automatic camera & mic shutdown the moment recording ends.
-- **Built-In Video Trimmer:** Trim start/end, change playback speed (`0.5×`–`2×`), grab any video frame to the editor, or export directly to MP4 / GIF.
+- **Recording Source Pill (`⌃⇧R` / `⌘⇧R`):** Instant floating pill to choose **Fullscreen**, **Window**, or **Area**, plus mic, system audio, and Face Cam toggles before recording.
+- **System Audio + Microphone Mixing:** Mixes your microphone cleanly alongside desktop audio into a single high-quality 60fps MP4 or animated GIF.
+- **Floating Recording HUD (Excluded from Video):** Live timer, Pause/Resume, Mic Mute/Unmute, Live Screen Drawing (Pen, Highlighter, Shapes, Step Counters), Face Cam toggle, and Stop—automatically excluded from the final recording.
+- **Top-Center Face Cam Bubble & Countdown:** Optional `Esc`-cancellable 3-2-1 countdown plus 8 webcam shapes (Circle, Squircle, Capsule, 16:9 Studio, Hexagon, Diamond, Arch, Blob). Starts centered cleanly right below the MacBook camera/notch, can be dragged anywhere on screen during recording, and automatically shuts off camera & mic when stopped.
+- **Built-In Video Trimmer & Loop:** Trim start/end, change playback speed (`0.5×`–`2×`), toggle seamless **Loop** playback over the full or trimmed clip, grab any video frame to the editor, or export directly to MP4 / GIF.
 
 ### Clipboard Clips (`⌃⇧V`)
 - **Universal Clip Capture:** Saves copied text, URLs, rich text, images (including Finder image files `.jpg`/`.png`/`.heic`), PDFs, and documents under clean filter tabs (`All`, `Text`, `Images`, `Docs`, `Pinned`).
@@ -55,8 +68,9 @@ Mac users shouldn't have to pay monthly subscriptions or install five separate h
 - **Password Manager Protection:** Automatically detects `org.nspasteboard.ConcealedType` / `TransientType` and password managers (Apple Passwords, 1Password, Bitwarden, etc.)—skipping storage by default (or masking previews as `••••••••`) while keeping normal `⌘C → ⌘V` untouched.
 
 ### Native Vector Editor, Apple Vision OCR & Redaction
-- **Vector Annotations:** Straight/curved/elbow arrows, rectangles, ovals, variable-width freehand pen, highlighter, spotlight dimmer, numbered step counters, callout bubbles, keycap badges, magnifier, and hand-drawn rough style.
-- **Smart Editing:** Non-destructive crop, horizontal/vertical Slice Cutout, multi-stop gradient backdrops + macOS window chrome, 90° rotate, whitespace auto-trim, subject background removal (`⌘⇧B`), always-on-top **Pinned Floating Windows**, and pixel color/WCAG/APCA contrast inspection (`Tab` copies HEX).
+- **Vector Annotations:** Straight, curved, elbow, and **2-head arrows**, rectangles, ovals, variable-width freehand pen, highlighter, spotlight dimmer, numbered step counters, **Text with Pill BG & Pointer Tail**, keycap badges, edge-safe **3× Magnifier Lens**, **Pixel Ruler**, and **Undo All**.
+- **Interactive Slice Cutout (`✂️`):** Select any region, move or resize corner/edge handles freely, and switch between **Cut Area**, **Horiz Band**, and **Vert Band** (`Clean Join` or `Torn Seam`) before confirming with **Cut ↵**.
+- **Smart Editing & Color Inspection:** Non-destructive crop, multi-stop gradient backdrops + macOS window chrome, 90° rotate, whitespace auto-trim, subject background removal (`⌘⇧B`), always-on-top **Pinned Floating Windows**, and pixel color/WCAG/APCA contrast inspection (`Tab` copies HEX).
 - **On-Device OCR & One-Click Auto-Redact:** Extract text & QR codes via Apple Vision (`⌃⇧O`) or automatically detect and pixelate emails, phone numbers, API keys (`sk-`, `AKIA`, `ghp_`), JWTs, and IPs.
 
 ---
