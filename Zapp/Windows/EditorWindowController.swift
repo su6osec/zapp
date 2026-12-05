@@ -12,14 +12,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     // Primary tool strip (Redact merges Pixelate & Blur into one unified tool; Text handles labels & callout tails)
     private let toolbarTools: [EditorTool] = [
         .select, .arrow, .rectangle, .oval, .pen, .highlighter,
-        .text, .stepCounter, .pixelate, .spotlight, .sliceCutout, .magnifier
+        .text, .stepCounter, .pixelate, .spotlight, .sliceCutout, .ruler, .magnifier
     ]
     private var toolButtons: [EditorTool: ToolbarIconButton] = [:]
 
-    // Undo / Redo group (stays hidden until changes exist on the document)
+    // Undo / Redo / Undo All group (stays hidden until changes exist on the document)
     private let undoRedoGroup = NSStackView()
     private let undoButton = ToolbarIconButton(symbolName: "arrow.uturn.backward", tooltip: "Undo (⌘Z)")
     private let redoButton = ToolbarIconButton(symbolName: "arrow.uturn.forward", tooltip: "Redo (⌘⇧Z)")
+    private let undoAllButton = ToolbarPillButton(title: "Undo All", symbolName: "arrow.counterclockwise", isAccent: false, height: 24)
     private var undoObservers: [NSObjectProtocol] = []
 
     // Action CTAs
@@ -183,13 +184,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         topRow.addArrangedSubview(spacer)
 
-        // Undo / Redo group placed after spacer so left tools never shift when edits begin
+        // Undo / Redo / Undo All group placed after spacer so left tools never shift when edits begin
         undoButton.target = self
         undoButton.action = #selector(undoAction)
         redoButton.target = self
         redoButton.action = #selector(redoAction)
+        undoAllButton.toolTip = "Undo All — Revert all annotations, crops, and frame changes back to original"
+        undoAllButton.target = self
+        undoAllButton.action = #selector(undoAllAction)
         undoRedoGroup.orientation = .horizontal
-        undoRedoGroup.spacing = 3
+        undoRedoGroup.spacing = 4
         undoRedoGroup.alignment = .centerY
         undoRedoGroup.wantsLayer = true
         undoRedoGroup.layer?.cornerRadius = 10
@@ -199,6 +203,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         undoRedoGroup.edgeInsets = NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)
         undoRedoGroup.addArrangedSubview(undoButton)
         undoRedoGroup.addArrangedSubview(redoButton)
+        undoRedoGroup.addArrangedSubview(undoAllButton)
         undoRedoGroup.isHidden = true
         topRow.addArrangedSubview(undoRedoGroup)
 
@@ -493,11 +498,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     private func syncUndoRedoVisibility() {
         let canUndo = canvasView.canUndoDocument
         let canRedo = canvasView.canRedoDocument
-        let hasHistory = canUndo || canRedo
+        let hasHistory = canUndo || canRedo || canvasView.hasAnyDocumentChanges
 
         undoRedoGroup.isHidden = !hasHistory
         undoButton.isEnabled = canUndo
         redoButton.isEnabled = canRedo
+        undoAllButton.isEnabled = canvasView.hasAnyDocumentChanges
 
         let undoName = canvasView.undoActionTitle
         let redoName = canvasView.redoActionTitle
@@ -651,12 +657,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             seg.controlSize = .small
             seg.selectedSegment = curStyle == .straight ? 0 : (curStyle == .curved ? 1 : 2)
 
+            let dblOn = selAnn?.isDoubleHeaded ?? canvasView.arrowDoubleHeaded
             let dbl = ToolbarPillButton(
                 title: "2-Head",
                 symbolName: "arrow.left.and.right",
-                isAccent: selAnn?.isDoubleHeaded ?? false,
+                isAccent: dblOn,
                 height: 23
             )
+            dbl.toolTip = "Toggle double-headed arrow (applies to selected or new arrows)"
             dbl.target = self
             dbl.action = #selector(ctxToggleDoubleArrow)
 
@@ -674,13 +682,15 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             fontSlider.translatesAutoresizingMaskIntoConstraints = false
             fontSlider.widthAnchor.constraint(equalToConstant: 80).isActive = true
 
-            let pillOn = (selAnn?.fillColor.a ?? canvasView.fillOpacity) > 0.05
+            let pillOn = selAnn.map { $0.fillColor.a > 0.05 } ?? canvasView.textPillEnabled
             let pillBtn = ToolbarPillButton(title: "Pill BG", symbolName: "rectangle.fill", isAccent: pillOn, height: 23)
+            pillBtn.toolTip = "Toggle rounded background pill behind text"
             pillBtn.target = self
             pillBtn.action = #selector(ctxToggleTextPill)
 
-            let tailOn = selAnn?.hasPointerTail ?? false
+            let tailOn = selAnn?.hasPointerTail ?? canvasView.textHasPointerTail
             let tailBtn = ToolbarPillButton(title: "Pointer Tail", symbolName: "bubble.left.fill", isAccent: tailOn, height: 23)
+            tailBtn.toolTip = "Add/remove draggable callout pointer tail"
             tailBtn.target = self
             tailBtn.action = #selector(ctxToggleTextTail)
 
@@ -763,6 +773,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             contextAreaStack.addArrangedSubview(makeContextLabel("Drag across a horizontal or vertical band to remove dead space"))
             return
         }
+        if activeTool == .ruler {
+            contextAreaStack.addArrangedSubview(makeContextLabel("Hover UI boundaries to measure px • ⇧: Outer bounds • Click to imprint • ⌘↩: Convert to 2-Head Arrow"))
+            return
+        }
 
         // 11. Idle / Nothing selected — 1-click Beautify & Window Chrome strip
         let bgLbl = makeContextLabel("Backdrop:")
@@ -783,6 +797,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             gradBtn.target = self
             gradBtn.action = #selector(ctxQuickBackdropClicked(_:))
             contextAreaStack.addArrangedSubview(gradBtn)
+        }
+
+        if canvasView.backdrop.enabled {
+            let ratioSeg = NSSegmentedControl(
+                labels: BackdropAspectRatio.allCases.map(\.label),
+                trackingMode: .selectOne,
+                target: self,
+                action: #selector(ctxBackdropAspectChanged(_:))
+            )
+            ratioSeg.controlSize = .small
+            ratioSeg.toolTip = "Output Canvas Aspect Ratio (Social / Slides / Free)"
+            ratioSeg.selectedSegment = BackdropAspectRatio.allCases.firstIndex(of: canvasView.backdrop.aspectRatio) ?? 0
+            contextAreaStack.addArrangedSubview(ratioSeg)
         }
 
         let chromeBtn = ToolbarPillButton(
@@ -843,6 +870,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         DispatchQueue.main.async { [weak self] in
             self?.syncUndoRedoVisibility()
             self?.syncToolButtons()
+            self?.syncFrameButtonState()
             self?.rebuildContextBar()
         }
     }
@@ -852,6 +880,17 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         DispatchQueue.main.async { [weak self] in
             self?.syncUndoRedoVisibility()
             self?.syncToolButtons()
+            self?.syncFrameButtonState()
+            self?.rebuildContextBar()
+        }
+    }
+
+    @objc private func undoAllAction() {
+        canvasView.resetToOriginalAll()
+        DispatchQueue.main.async { [weak self] in
+            self?.syncUndoRedoVisibility()
+            self?.syncToolButtons()
+            self?.syncFrameButtonState()
             self?.rebuildContextBar()
         }
     }
@@ -861,14 +900,25 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         let col = CodableColor(hex: presetColors[sender.tag].hex).nsColor
         colorWell.color = col
         canvasView.strokeColor = col
-        canvasView.updateSelectedAnnotation { $0.strokeColor = CodableColor(nsColor: col) }
+        canvasView.updateSelectedAnnotation {
+            $0.strokeColor = CodableColor(nsColor: col)
+            if $0.kind == .text && $0.fillColor.a > 0.05 {
+                $0.fillColor = CanvasView.contrastPillColor(for: col)
+            }
+        }
         syncColorSwatches(matching: col)
     }
 
     @objc private func colorChanged() {
-        canvasView.strokeColor = colorWell.color
-        canvasView.updateSelectedAnnotation { $0.strokeColor = CodableColor(nsColor: colorWell.color) }
-        syncColorSwatches(matching: colorWell.color)
+        let col = colorWell.color
+        canvasView.strokeColor = col
+        canvasView.updateSelectedAnnotation {
+            $0.strokeColor = CodableColor(nsColor: col)
+            if $0.kind == .text && $0.fillColor.a > 0.05 {
+                $0.fillColor = CanvasView.contrastPillColor(for: col)
+            }
+        }
+        syncColorSwatches(matching: col)
     }
 
     @objc private func strokeChanged() {
@@ -913,7 +963,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     }
 
     @objc private func ctxToggleDoubleArrow() {
-        canvasView.updateSelectedAnnotation { $0.isDoubleHeaded.toggle() }
+        let nextVal = !(canvasView.selectedAnnotation?.isDoubleHeaded ?? canvasView.arrowDoubleHeaded)
+        canvasView.arrowDoubleHeaded = nextVal
+        canvasView.updateSelectedAnnotation { $0.isDoubleHeaded = nextVal }
         rebuildContextBar()
     }
 
@@ -924,23 +976,39 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     }
 
     @objc private func ctxToggleTextPill() {
-        let newAlpha: CGFloat = canvasView.fillOpacity > 0.05 ? 0.0 : 0.85
-        canvasView.fillOpacity = newAlpha
+        canvasView.finishInlineTextEditing()
+        let currentOn = canvasView.selectedAnnotation.map { $0.fillColor.a > 0.05 } ?? canvasView.textPillEnabled
+        let nextOn = !currentOn
+        canvasView.textPillEnabled = nextOn
         canvasView.updateSelectedAnnotation {
-            let nextA: CGFloat = $0.fillColor.a > 0.05 ? 0.0 : 0.85
-            $0.fillColor = CodableColor(r: 0.08, g: 0.09, b: 0.12, a: nextA)
+            let stroke = $0.strokeColor.nsColor
+            $0.fillColor = nextOn
+                ? CanvasView.contrastPillColor(for: stroke)
+                : CodableColor(r: 0, g: 0, b: 0, a: 0)
         }
         rebuildContextBar()
     }
 
     @objc private func ctxToggleTextTail() {
+        canvasView.finishInlineTextEditing()
+        let currentOn = canvasView.selectedAnnotation?.hasPointerTail ?? canvasView.textHasPointerTail
+        let nextOn = !currentOn
+        canvasView.textHasPointerTail = nextOn
         canvasView.updateSelectedAnnotation {
-            $0.hasPointerTail.toggle()
-            if $0.hasPointerTail && $0.tailTarget == nil {
+            $0.hasPointerTail = nextOn
+            if nextOn && $0.tailTarget == nil {
                 $0.tailTarget = CGPoint(x: $0.rect.midX - 24, y: $0.rect.maxY + 28)
             }
         }
         rebuildContextBar()
+    }
+
+    @objc private func ctxBackdropAspectChanged(_ sender: NSSegmentedControl) {
+        let all = BackdropAspectRatio.allCases
+        guard sender.selectedSegment >= 0, sender.selectedSegment < all.count else { return }
+        var next = canvasView.backdrop
+        next.aspectRatio = all[sender.selectedSegment]
+        canvasView.applyBackdrop(next, undoActionName: "Backdrop Aspect")
     }
 
     @objc private func ctxShapeFillChanged(_ sender: NSSegmentedControl) {
@@ -1060,9 +1128,27 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
     @objc func rotateCW() { canvasView.rotate90(clockwise: true) }
     @objc func rotateCCW() { canvasView.rotate90(clockwise: false) }
+    @objc func flipHorizontal() { canvasView.flipImage(horizontal: true) }
+    @objc func flipVertical() { canvasView.flipImage(horizontal: false) }
     @objc func resetCropAction() { canvasView.resetCrop() }
     @objc func rasterizeAction() { canvasView.rasterizeAnnotations() }
     @objc func clearAnnotationsAction() { canvasView.clearAllAnnotations() }
+
+    @objc func copyAllOCRText() {
+        guard let cg = canvasView.compositeFinalImage() else { return }
+        Task {
+            if let res = try? await VisionEngine.recognizeTextAndBarcodes(in: cg) {
+                await MainActor.run {
+                    if res.formattedText.isEmpty {
+                        ToastHUD.shared.show(message: "No Text Detected", symbol: "text.viewfinder")
+                    } else {
+                        ExportManager.copyTextToClipboard(res.formattedText)
+                        ToastHUD.shared.show(message: "Copied OCR Text", symbol: "doc.on.clipboard")
+                    }
+                }
+            }
+        }
+    }
 
     @objc func liftSubject() {
         let base = canvasView.baseImage
@@ -1110,13 +1196,16 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
 
     @objc private func showMoreMenu(_ sender: NSButton) {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Rotate 90° Clockwise", action: #selector(rotateCW), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Rotate 90° Counter-Clockwise", action: #selector(rotateCCW), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Resize Image…", action: #selector(showResizeFromMenu), keyEquivalent: "").target = self
-        menu.addItem(.separator())
+        menu.addItem(withTitle: "Copy OCR Text to Clipboard", action: #selector(copyAllOCRText), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Lift Foreground Subject (⌘⇧B)", action: #selector(liftSubject), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Auto-Trim Whitespace (⌘⇧T)", action: #selector(autoTrimWhitespaceAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Add Capture Overlay…", action: #selector(addCaptureOverlay), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Rotate 90° Clockwise", action: #selector(rotateCW), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Rotate 90° Counter-Clockwise", action: #selector(rotateCCW), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Flip Horizontal", action: #selector(flipHorizontal), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Flip Vertical", action: #selector(flipVertical), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Resize Image…", action: #selector(showResizeFromMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Reset Crop", action: #selector(resetCropAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Rasterize Annotations (⌘⇧R)", action: #selector(rasterizeAction), keyEquivalent: "").target = self
@@ -1124,6 +1213,10 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
         clearItem.target = self
         clearItem.isEnabled = canvasView.hasAnnotations
         menu.addItem(clearItem)
+        let undoAllItem = NSMenuItem(title: "Undo All (Revert to Original)", action: #selector(undoAllAction), keyEquivalent: "")
+        undoAllItem.target = self
+        undoAllItem.isEnabled = canvasView.hasAnyDocumentChanges
+        menu.addItem(undoAllItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Copy & Keep Open (⌘⇧C)", action: #selector(copyKeepOpenAction), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Save As… (⌘⇧S)", action: #selector(saveAsAction), keyEquivalent: "").target = self

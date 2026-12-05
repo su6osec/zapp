@@ -50,7 +50,11 @@ final class CanvasView: NSView {
             rulerPreview = nil
             if currentTool == .pixelate { redactUseBlur = false }
             else if currentTool == .blur { redactUseBlur = true }
-            if currentTool == nil {
+            if oldValue != currentTool && currentTool != .select {
+                selectedAnnotationID = nil
+                rasterSelection = nil
+                contrastReport = nil
+            } else if currentTool == nil {
                 selectedAnnotationID = nil
                 rasterSelection = nil
                 contrastReport = nil
@@ -66,6 +70,9 @@ final class CanvasView: NSView {
     var fontSize: CGFloat = 36.0
     var isRoughStyle: Bool = false
     var arrowStyle: ArrowStyle = .straight
+    var arrowDoubleHeaded: Bool = false
+    var textPillEnabled: Bool = false
+    var textHasPointerTail: Bool = false
     var textRedactMode: TextRedactMode = .blur
     var stepCounterNext: Int = 1
     var spotlightDimLevel: Int = 6
@@ -84,6 +91,20 @@ final class CanvasView: NSView {
     var undoActionTitle: String { undoManager?.undoActionName ?? "" }
     var redoActionTitle: String { undoManager?.redoActionName ?? "" }
     var hasAnnotations: Bool { !annotations.isEmpty }
+    var hasAnyDocumentChanges: Bool {
+        canUndoDocument || canRedoDocument || !annotations.isEmpty ||
+        backdrop.enabled || backdrop.showWindowChrome ||
+        baseImage.width != originalUncroppedImage.width ||
+        baseImage.height != originalUncroppedImage.height
+    }
+
+    static func contrastPillColor(for textColor: NSColor) -> CodableColor {
+        let srgb = textColor.usingColorSpace(.sRGB) ?? textColor
+        let luminance = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+        return luminance < 0.35
+            ? CodableColor(r: 0.97, g: 0.98, b: 1.0, a: 0.94)
+            : CodableColor(r: 0.08, g: 0.09, b: 0.12, a: 0.90)
+    }
 
     // Viewport & Zoom
     private(set) var zoomScale: CGFloat = 1.0
@@ -554,6 +575,53 @@ final class CanvasView: NSView {
         rasterSelection = nil
         registerUndo(actionName: "Reset Crop", previousState: prev)
         zoomFitWindow()
+    }
+
+    /// Reverts all annotations, crops, rotations, slices, and backdrop/chrome edits back to the original capture.
+    func resetToOriginalAll() {
+        finishInlineTextEditing()
+        guard hasAnyDocumentChanges else { return }
+        let prev = captureUndoState()
+        baseImage = originalUncroppedImage
+        canvasSize = CGSize(width: baseImage.width, height: baseImage.height)
+        imageOrigin = .zero
+        imageSize = canvasSize
+        annotations.removeAll()
+        selectedAnnotationID = nil
+        rasterSelection = nil
+        contrastReport = nil
+        stepCounterNext = 1
+        var freshBackdrop = BackdropConfig()
+        freshBackdrop.cornerRadius = AppSettings.shared.screenshotCornerRadius
+        freshBackdrop.shadowRadius = AppSettings.shared.screenshotShadowRadius
+        backdrop = freshBackdrop
+        cachedBuffer = BitmapBuffer(cgImage: baseImage)
+        registerUndo(actionName: "Undo All", previousState: prev)
+        zoomFitWindow()
+        needsDisplay = true
+        delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: nil, rasterSelection: nil)
+        ToastHUD.shared.show(message: "Reverted All Changes", symbol: "arrow.counterclockwise")
+    }
+
+    func flipImage(horizontal: Bool) {
+        let prev = captureUndoState()
+        let w = baseImage.width
+        let h = baseImage.height
+        guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        if horizontal {
+            ctx.translateBy(x: CGFloat(w), y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        } else {
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
+        }
+        ctx.draw(baseImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let flipped = ctx.makeImage() else { return }
+        baseImage = flipped
+        cachedBuffer = BitmapBuffer(cgImage: flipped)
+        registerUndo(actionName: horizontal ? "Flip Horizontal" : "Flip Vertical", previousState: prev)
+        needsDisplay = true
     }
 
     func addPaddingAroundSelection(_ pad: CGFloat = 16) {
@@ -1231,21 +1299,28 @@ final class CanvasView: NSView {
 
         if activeTool == .text {
             let prev = captureUndoState()
-            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 240, height: fontSize + 22)
+            let r = CGRect(x: docPt.x, y: docPt.y - fontSize * 0.7, width: 240, height: fontSize + 24)
+            let pillFill = textPillEnabled
+                ? Self.contrastPillColor(for: strokeColor)
+                : CodableColor(r: 0, g: 0, b: 0, a: 0)
+            let tailPt: CGPoint? = textHasPointerTail ? CGPoint(x: r.midX - 24, y: r.maxY + 28) : nil
             let ann = ZappAnnotation(
                 kind: .text,
                 rect: r,
                 strokeColor: CodableColor(nsColor: strokeColor),
-                fillColor: CodableColor(r: 0, g: 0, b: 0, a: fillOpacity),
+                fillColor: pillFill,
                 isRough: isRoughStyle,
                 roughSeed: UInt32.random(in: 1...99999),
                 text: "Text",
-                fontSize: fontSize
+                fontSize: fontSize,
+                hasPointerTail: textHasPointerTail,
+                tailTarget: tailPt
             )
             annotations.append(ann)
             selectedAnnotationID = ann.id
             registerUndo(actionName: "Add Text", previousState: prev)
             beginInlineTextEditing(annotation: ann)
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: ann, rasterSelection: nil)
             needsDisplay = true
             return
         }
@@ -1455,7 +1530,7 @@ final class CanvasView: NSView {
                 isRough: isRoughStyle,
                 roughSeed: UInt32.random(in: 1...99999),
                 arrowStyle: arrowStyle,
-                isDoubleHeaded: flags.contains(.command)
+                isDoubleHeaded: arrowDoubleHeaded || flags.contains(.command)
             )
         case .rectangle:
             return ZappAnnotation(kind: .rectangle, rect: CGRect(origin: pt, size: .zero), strokeColor: strokeCol, fillColor: fillCol, strokeWidth: strokeWidth, isRough: isRoughStyle, roughSeed: UInt32.random(in: 1...99999))
@@ -1871,6 +1946,7 @@ final class CanvasView: NSView {
             annotations[idx].rect.size = CGSize(width: max(80, ceil(boundsRect.width) + padW), height: max(44, ceil(boundsRect.height) + padH))
             registerUndo(actionName: "Edit Text", previousState: prev)
             needsDisplay = true
+            delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: annotations[idx], rasterSelection: rasterSelection)
         }
     }
 
@@ -2165,6 +2241,13 @@ final class CanvasView: NSView {
                     let hr = CGRect(x: c.x - handleSize / 2, y: c.y - handleSize / 2, width: handleSize, height: handleSize)
                     ctx.fill(hr)
                     ctx.stroke(hr)
+                }
+                if (sel.kind == .text || sel.kind == .callout), sel.hasPointerTail, let tail = sel.tailTarget {
+                    ctx.setFillColor(NSColor.systemYellow.cgColor)
+                    ctx.setStrokeColor(NSColor.black.cgColor)
+                    let tr = CGRect(x: tail.x - handleSize * 0.65, y: tail.y - handleSize * 0.65, width: handleSize * 1.3, height: handleSize * 1.3)
+                    ctx.fillEllipse(in: tr)
+                    ctx.strokeEllipse(in: tr)
                 }
             }
         }

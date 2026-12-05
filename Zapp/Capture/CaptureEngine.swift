@@ -418,28 +418,41 @@ final class CaptureEngine {
             NotificationCenter.default.post(name: .zappExecuteAction, object: "flashCheckmark")
             ToastHUD.shared.show(message: "Color Copied", symbol: "eyedropper", subtitle: "\(formatted) • \(info.rgbString)")
 
-        case .window(let scWindow, let screen):
+        case .window(let scWindow, let screen, let cropOverride):
+            let effectiveFrame = cropOverride ?? scWindow.frame
             if mode == .recordWindow {
                 let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
                 let localWinRect = CGRect(
-                    x: scWindow.frame.minX - screen.frame.minX,
-                    y: scWindow.frame.minY - (primaryMaxY - screen.frame.maxY),
-                    width: scWindow.frame.width,
-                    height: scWindow.frame.height
+                    x: effectiveFrame.minX - screen.frame.minX,
+                    y: effectiveFrame.minY - (primaryMaxY - screen.frame.maxY),
+                    width: effectiveFrame.width,
+                    height: effectiveFrame.height
                 ).intersection(CGRect(origin: .zero, size: screen.frame.size))
                 if localWinRect.width >= 8 && localWinRect.height >= 8 {
                     startScreenRecording(screen: screen, regionRect: localWinRect)
                 }
             } else {
                 Task {
-                    await captureSCWindow(scWindow, on: screen)
+                    await captureSCWindow(scWindow, on: screen, cropOverride: cropOverride)
                 }
             }
         }
     }
 
-    private func captureSCWindow(_ window: SCWindow, on screen: NSScreen) async {
+    private func captureSCWindow(_ window: SCWindow, on screen: NSScreen, cropOverride: CGRect?) async {
         do {
+            // Keep target app focused before capture so macOS traffic light buttons (red/yellow/green)
+            // appear vibrant rather than deactivated gray.
+            if window.windowLayer == 0,
+               let pid = window.owningApplication?.processID,
+               pid != getpid(),
+               let runningApp = NSRunningApplication(processIdentifier: pid) {
+                if !runningApp.isActive {
+                    runningApp.activate()
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                }
+            }
+
             let mode = AppSettings.shared.windowCaptureMode
             let filter = SCContentFilter(desktopIndependentWindow: window)
             let config = SCStreamConfiguration()
@@ -451,7 +464,19 @@ final class CaptureEngine {
             config.ignoreShadowsSingleWindow = (mode != .transparentShadow)
             config.scalesToFit = true
 
-            let rawCG = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            var rawCG = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            if let cropOverride {
+                let cropPx = CGRect(
+                    x: (cropOverride.minX - window.frame.minX) * scale,
+                    y: (cropOverride.minY - window.frame.minY) * scale,
+                    width: cropOverride.width * scale,
+                    height: cropOverride.height * scale
+                ).intersection(CGRect(x: 0, y: 0, width: rawCG.width, height: rawCG.height))
+                if cropPx.width >= 4, cropPx.height >= 4, let cropped = rawCG.cropping(to: cropPx) {
+                    rawCG = cropped
+                }
+            }
+
             let finalCG: CGImage
             switch mode {
             case .transparentShadow, .trimmedShadowless:
@@ -461,7 +486,16 @@ final class CaptureEngine {
             case .desktopWallpaper:
                 finalCG = compositeWindowOnWallpaper(rawCG, screen: screen)
             }
-            let appName = window.owningApplication?.applicationName ?? "Window"
+            let appName: String
+            if window.owningApplication?.bundleIdentifier == "com.apple.dock" && window.windowLayer == 20 {
+                appName = "Dock"
+            } else if window.title == "Menubar" || window.windowLayer == 24 {
+                appName = "Menu Bar"
+            } else if window.owningApplication?.bundleIdentifier == "com.apple.notificationcenterui" || window.windowLayer == -2147483601 {
+                appName = "Widget"
+            } else {
+                appName = window.owningApplication?.applicationName ?? "Window"
+            }
             presentCapturedImage(finalCG, sourceAppName: appName)
         } catch {
             handleCaptureError(error)

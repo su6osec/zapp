@@ -433,6 +433,7 @@ enum BackdropRenderer {
         let p0 = ann.startPoint
         let p1 = ann.endPoint
         let effectiveWidth = max(2.5, ann.strokeWidth)
+        let headLen = max(18.0, effectiveWidth * 3.3)
 
         ctx.setStrokeColor(ann.strokeColor.cgColor)
         ctx.setFillColor(ann.strokeColor.cgColor)
@@ -443,35 +444,54 @@ enum BackdropRenderer {
         let tangentAtEnd: CGPoint
         let tangentAtStart: CGPoint
 
+        func unit(_ v: CGPoint) -> CGPoint {
+            let l = max(0.001, hypot(v.x, v.y))
+            return CGPoint(x: v.x / l, y: v.y / l)
+        }
+
         if ann.arrowStyle == .curved, let ctrl = ann.controlPoint {
-            ctx.move(to: p0)
-            ctx.addQuadCurve(to: p1, control: ctrl)
-            ctx.strokePath()
             tangentAtEnd = CGPoint(x: p1.x - ctrl.x, y: p1.y - ctrl.y)
             tangentAtStart = CGPoint(x: p0.x - ctrl.x, y: p0.y - ctrl.y)
+            let uEnd = unit(tangentAtEnd)
+            let uStart = unit(tangentAtStart)
+            let drawEnd = hypot(tangentAtEnd.x, tangentAtEnd.y) > headLen ? CGPoint(x: p1.x - uEnd.x * headLen * 0.65, y: p1.y - uEnd.y * headLen * 0.65) : p1
+            let drawStart = (ann.isDoubleHeaded && hypot(tangentAtStart.x, tangentAtStart.y) > headLen) ? CGPoint(x: p0.x - uStart.x * headLen * 0.65, y: p0.y - uStart.y * headLen * 0.65) : p0
+            ctx.move(to: drawStart)
+            ctx.addQuadCurve(to: drawEnd, control: ctrl)
+            ctx.strokePath()
         } else if ann.arrowStyle == .elbow {
             let mid = ann.controlPoint ?? CGPoint(x: p1.x, y: p0.y)
-            ctx.move(to: p0)
-            ctx.addLine(to: mid)
-            ctx.addLine(to: p1)
-            ctx.strokePath()
             tangentAtEnd = CGPoint(x: p1.x - mid.x, y: p1.y - mid.y)
             tangentAtStart = CGPoint(x: p0.x - mid.x, y: p0.y - mid.y)
-        } else {
-            if ann.isRough {
-                let mid = CGPoint(
-                    x: (p0.x + p1.x) / 2 + roughJitter(seed: ann.roughSeed, index: 1, amp: 2.5),
-                    y: (p0.y + p1.y) / 2 + roughJitter(seed: ann.roughSeed, index: 2, amp: 2.5)
-                )
-                ctx.move(to: p0)
-                ctx.addQuadCurve(to: p1, control: mid)
-            } else {
-                ctx.move(to: p0)
-                ctx.addLine(to: p1)
-            }
+            let uEnd = unit(tangentAtEnd)
+            let uStart = unit(tangentAtStart)
+            let drawEnd = hypot(tangentAtEnd.x, tangentAtEnd.y) > headLen ? CGPoint(x: p1.x - uEnd.x * headLen * 0.65, y: p1.y - uEnd.y * headLen * 0.65) : p1
+            let drawStart = (ann.isDoubleHeaded && hypot(tangentAtStart.x, tangentAtStart.y) > headLen) ? CGPoint(x: p0.x - uStart.x * headLen * 0.65, y: p0.y - uStart.y * headLen * 0.65) : p0
+            ctx.move(to: drawStart)
+            ctx.addLine(to: mid)
+            ctx.addLine(to: drawEnd)
             ctx.strokePath()
+        } else {
+            let totalLen = hypot(p1.x - p0.x, p1.y - p0.y)
             tangentAtEnd = CGPoint(x: p1.x - p0.x, y: p1.y - p0.y)
             tangentAtStart = CGPoint(x: p0.x - p1.x, y: p0.y - p1.y)
+            let uEnd = unit(tangentAtEnd)
+            let insetEnd = totalLen > headLen * 1.4 ? headLen * 0.65 : 0
+            let insetStart = (ann.isDoubleHeaded && totalLen > headLen * 2.1) ? headLen * 0.65 : 0
+            let drawStart = CGPoint(x: p0.x + uEnd.x * insetStart, y: p0.y + uEnd.y * insetStart)
+            let drawEnd = CGPoint(x: p1.x - uEnd.x * insetEnd, y: p1.y - uEnd.y * insetEnd)
+            if ann.isRough {
+                let mid = CGPoint(
+                    x: (drawStart.x + drawEnd.x) / 2 + roughJitter(seed: ann.roughSeed, index: 1, amp: 2.5),
+                    y: (drawStart.y + drawEnd.y) / 2 + roughJitter(seed: ann.roughSeed, index: 2, amp: 2.5)
+                )
+                ctx.move(to: drawStart)
+                ctx.addQuadCurve(to: drawEnd, control: mid)
+            } else {
+                ctx.move(to: drawStart)
+                ctx.addLine(to: drawEnd)
+            }
+            ctx.strokePath()
         }
 
         drawArrowHead(at: p1, direction: tangentAtEnd, width: effectiveWidth, in: ctx)
@@ -573,26 +593,61 @@ enum BackdropRenderer {
 
     private static func drawTextLabel(_ ann: ZappAnnotation, in ctx: CGContext) {
         let r = ann.rect
-        if ann.fillColor.a > 0.01 {
-            let bgPath = CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)
+        let hasPill = ann.fillColor.a > 0.01
+
+        // Draw pointer tail anchored cleanly on the border edge closest to target
+        var tailInfo: (tip: CGPoint, b1: CGPoint, b2: CGPoint)?
+        if ann.hasPointerTail {
+            let target = ann.tailTarget ?? CGPoint(x: r.midX - 24, y: r.maxY + 28)
+            let dx = target.x - r.midX
+            let dy = target.y - r.midY
+            let halfBase: CGFloat = 10
+            let b1: CGPoint
+            let b2: CGPoint
+            if abs(dy) * max(1, r.width) >= abs(dx) * max(1, r.height) {
+                let baseY = target.y >= r.midY ? r.maxY - 1 : r.minY + 1
+                let bx = max(r.minX + 16, min(r.maxX - 16, target.x))
+                b1 = CGPoint(x: bx - halfBase, y: baseY)
+                b2 = CGPoint(x: bx + halfBase, y: baseY)
+            } else {
+                let baseX = target.x >= r.midX ? r.maxX - 1 : r.minX + 1
+                let by = max(r.minY + 14, min(r.maxY - 14, target.y))
+                b1 = CGPoint(x: baseX, y: by - halfBase)
+                b2 = CGPoint(x: baseX, y: by + halfBase)
+            }
+            tailInfo = (target, b1, b2)
+        }
+
+        if hasPill {
+            let bgPath = CGPath(roundedRect: r, cornerWidth: 8, cornerHeight: 8, transform: nil)
             ctx.setFillColor(ann.fillColor.cgColor)
             ctx.addPath(bgPath)
             ctx.fillPath()
+            ctx.setStrokeColor(ann.strokeColor.nsColor.withAlphaComponent(0.55).cgColor)
+            ctx.setLineWidth(1.5)
+            ctx.addPath(bgPath)
+            ctx.strokePath()
         }
 
-        if ann.hasPointerTail, let target = ann.tailTarget {
-            let baseCenter = CGPoint(x: r.midX, y: r.midY)
-            let dx = target.x - baseCenter.x
-            let dy = target.y - baseCenter.y
-            let len = max(1, hypot(dx, dy))
-            let px = -dy / len * 8
-            let py = dx / len * 8
-            ctx.setFillColor(ann.fillColor.a > 0.05 ? ann.fillColor.cgColor : ann.strokeColor.cgColor)
-            ctx.move(to: target)
-            ctx.addLine(to: CGPoint(x: baseCenter.x + px, y: baseCenter.y + py))
-            ctx.addLine(to: CGPoint(x: baseCenter.x - px, y: baseCenter.y - py))
-            ctx.closePath()
+        if let tail = tailInfo {
+            let tailColor: CGColor = hasPill ? ann.fillColor.cgColor : ann.strokeColor.cgColor
+            let tailPath = CGMutablePath()
+            tailPath.move(to: tail.tip)
+            tailPath.addLine(to: tail.b1)
+            tailPath.addLine(to: tail.b2)
+            tailPath.closeSubpath()
+            ctx.setFillColor(tailColor)
+            ctx.addPath(tailPath)
             ctx.fillPath()
+            if hasPill {
+                ctx.setStrokeColor(ann.strokeColor.nsColor.withAlphaComponent(0.55).cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.setLineJoin(.round)
+                ctx.move(to: tail.b1)
+                ctx.addLine(to: tail.tip)
+                ctx.addLine(to: tail.b2)
+                ctx.strokePath()
+            }
         }
 
         let fontName = ann.isRough ? "Bradley Hand" : NSFont.systemFont(ofSize: ann.fontSize, weight: .semibold).fontName
@@ -601,7 +656,7 @@ enum BackdropRenderer {
             .font: font,
             .foregroundColor: ann.strokeColor.nsColor
         ]
-        if ann.fillColor.a <= 0.01 {
+        if !hasPill {
             let shadow = NSShadow()
             shadow.shadowOffset = CGSize(width: 0, height: -1.5)
             shadow.shadowBlurRadius = 4
@@ -610,7 +665,7 @@ enum BackdropRenderer {
         }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
-        (ann.text as NSString).draw(in: r.insetBy(dx: 4, dy: 2), withAttributes: attrs)
+        (ann.text as NSString).draw(in: r.insetBy(dx: 8, dy: 4), withAttributes: attrs)
         NSGraphicsContext.restoreGraphicsState()
     }
 

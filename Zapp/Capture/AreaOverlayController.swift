@@ -1,5 +1,6 @@
 import Cocoa
 import ScreenCaptureKit
+import ApplicationServices
 
 enum OverlaySelectionMode {
     case area
@@ -33,7 +34,7 @@ final class AreaOverlayController: NSWindowController {
     enum OverlayResult {
         case rect(CGRect, NSScreen, CGImage)
         case rectAction(CGRect, NSScreen, CGImage, SelectionQuickAction)
-        case window(SCWindow, NSScreen)
+        case window(SCWindow, NSScreen, CGRect?)
         case eyedropperColor(PixelColorInfo, String)
     }
 
@@ -47,12 +48,14 @@ final class AreaOverlayController: NSWindowController {
         self.completion = completion
         let window = AreaOverlayWindow(
             contentRect: screen.frame,
-            styleMask: [.borderless],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false,
             screen: screen
         )
         window.level = .screenSaver
+        window.isFloatingPanel = true
+        window.hidesOnDeactivate = false
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
@@ -81,9 +84,11 @@ final class AreaOverlayController: NSWindowController {
 
     func show() {
         guard let window else { return }
-        window.makeKeyAndOrderFront(nil)
+        // Do NOT call NSApp.activate(ignoringOtherApps:) for overlay selection — activating Zapp
+        // deactivates the frontmost app and turns its red/yellow/green window buttons gray!
+        window.orderFrontRegardless()
+        window.makeKey()
         window.makeFirstResponder(overlayView)
-        NSApp.activate(ignoringOtherApps: true)
         NSCursor.crosshair.push()
     }
 
@@ -96,9 +101,9 @@ final class AreaOverlayController: NSWindowController {
     }
 }
 
-private final class AreaOverlayWindow: NSWindow {
+private final class AreaOverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { true }
+    override var canBecomeMain: Bool { false }
 }
 
 private final class AreaOverlayView: NSView {
@@ -121,6 +126,8 @@ private final class AreaOverlayView: NSView {
     private var squareLockActive = false
     private var spaceMoveActive = false
     private var hoveredWindow: SCWindow?
+    private var hoveredWindowEffectiveFrame: CGRect?
+    private lazy var dockBarGlobalFrame: CGRect? = Self.computeDockGlobalRect(on: screen)
     private var bitmapBuffer: BitmapBuffer?
     private var eyedropperFormatIndex: Int = 0
     private var showingActionBar: Bool = false
@@ -192,17 +199,116 @@ private final class AreaOverlayView: NSView {
         cursorPt = virtualCursor
     }
 
-    private func selectableWindows() -> [SCWindow] {
-        windows.filter { win in
-            let isDesktop = (win.owningApplication?.bundleIdentifier == "com.apple.dock" && win.frame.size == screen.frame.size)
-            let isOverlaySelf = (win.windowID == CGWindowID(window?.windowNumber ?? 0))
-            return win.isOnScreen &&
-                win.windowLayer == 0 &&
-                win.frame.width > 30 &&
-                win.frame.height > 30 &&
-                !isDesktop &&
-                !isOverlaySelf
+    private struct SelectableWindowTarget {
+        let window: SCWindow
+        let frame: CGRect
+        let displayTitle: String
+        let cropOverride: CGRect?
+    }
+
+    private static func computeDockGlobalRect(on screen: NSScreen) -> CGRect? {
+        if let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+            let ax = AXUIElementCreateApplication(dockApp.processIdentifier)
+            var childrenRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(ax, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+               let children = childrenRef as? [AXUIElement] {
+                for child in children {
+                    var roleRef: CFTypeRef?
+                    AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &roleRef)
+                    if (roleRef as? String) == "AXList" {
+                        var posRef: CFTypeRef?
+                        var sizeRef: CFTypeRef?
+                        AXUIElementCopyAttributeValue(child, kAXPositionAttribute as CFString, &posRef)
+                        AXUIElementCopyAttributeValue(child, kAXSizeAttribute as CFString, &sizeRef)
+                        var pos = CGPoint.zero
+                        var sz = CGSize.zero
+                        if let p = posRef { AXValueGetValue(p as! AXValue, .cgPoint, &pos) }
+                        if let s = sizeRef { AXValueGetValue(s as! AXValue, .cgSize, &sz) }
+                        if sz.width >= 40 && sz.height >= 24 {
+                            return CGRect(origin: pos, size: sz).insetBy(dx: -8, dy: -6)
+                        }
+                    }
+                }
+            }
         }
+        // Fallback band derived from visibleFrame vs full screen frame
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        let bottomH = max(0, screen.visibleFrame.minY - screen.frame.minY)
+        if bottomH >= 24 {
+            let yTop = (primaryMaxY - screen.frame.maxY) + (screen.frame.height - bottomH)
+            return CGRect(x: screen.frame.minX + 16, y: yTop, width: screen.frame.width - 32, height: bottomH)
+        }
+        let leftW = max(0, screen.visibleFrame.minX - screen.frame.minX)
+        if leftW >= 24 {
+            return CGRect(x: screen.frame.minX, y: primaryMaxY - screen.frame.maxY + 32, width: leftW, height: screen.frame.height - 64)
+        }
+        let rightW = max(0, screen.frame.maxX - screen.visibleFrame.maxX)
+        if rightW >= 24 {
+            return CGRect(x: screen.visibleFrame.maxX, y: primaryMaxY - screen.frame.maxY + 32, width: rightW, height: screen.frame.height - 64)
+        }
+        return nil
+    }
+
+    private func selectableTargets() -> [SelectableWindowTarget] {
+        let selfWinID = CGWindowID(window?.windowNumber ?? 0)
+        var results: [(layer: Int, index: Int, target: SelectableWindowTarget)] = []
+
+        for (idx, win) in windows.enumerated() {
+            guard win.isOnScreen else { continue }
+            if win.windowID == selfWinID { continue }
+
+            let bundle = win.owningApplication?.bundleIdentifier ?? ""
+            let title = win.title ?? ""
+            let layer = win.windowLayer
+            let f = win.frame
+
+            // Skip fullscreen desktop wallpaper / backstop / raw Finder wallpaper canvas
+            if title == "Wallpaper" || title.contains("Backstop") || title == "underbelly" || bundle == "com.apple.WindowManager" {
+                continue
+            }
+            if bundle == "com.apple.finder" && f.size == screen.frame.size && layer < 0 {
+                continue
+            }
+
+            // Dock (compute actual visible Dock strip instead of full-screen transparent Dock canvas)
+            if bundle == "com.apple.dock" && layer == 20 {
+                if let dockRect = dockBarGlobalFrame {
+                    results.append((layer, idx, SelectableWindowTarget(window: win, frame: dockRect, displayTitle: "Dock", cropOverride: dockRect)))
+                }
+                continue
+            }
+
+            // Skip tiny invisible helpers
+            guard f.width >= 20 && f.height >= 16 else { continue }
+
+            // Desktop Widgets (Notification Center WidgetKit surfaces)
+            if bundle == "com.apple.notificationcenterui" || layer == -2147483601 {
+                if f.width >= screen.frame.width && f.height >= screen.frame.height { continue }
+                let label = title.isEmpty ? "Widget" : "Widget — \(title.components(separatedBy: ":").last ?? title)"
+                results.append((layer, idx, SelectableWindowTarget(window: win, frame: f, displayTitle: label, cropOverride: nil)))
+                continue
+            }
+
+            // Menu Bar & Menu Bar Extras
+            if layer == 24 || layer == 25 || title == "Menubar" {
+                let label = title == "Menubar" || title.isEmpty ? (win.owningApplication?.applicationName ?? "Menu Bar") : title
+                results.append((layer, idx, SelectableWindowTarget(window: win, frame: f, displayTitle: label, cropOverride: nil)))
+                continue
+            }
+
+            // Standard App Windows, Floating Panels, Popovers, Control Center & Alerts
+            if layer >= 0 && layer < 1000 {
+                let appName = win.owningApplication?.applicationName ?? (title.isEmpty ? "Window" : title)
+                results.append((layer, idx, SelectableWindowTarget(window: win, frame: f, displayTitle: appName, cropOverride: nil)))
+            }
+        }
+
+        // Front-most highest windowLayer first; preserve SCWindow order within same layer
+        results.sort {
+            if $0.layer != $1.layer { return $0.layer > $1.layer }
+            return $0.index < $1.index
+        }
+        return results.map(\.target)
     }
 
     private func updateHoveredWindow() {
@@ -213,7 +319,13 @@ private final class AreaOverlayView: NSView {
             x: screen.frame.minX + cursorPt.x,
             y: (primaryMaxY - screen.frame.maxY) + cursorPt.y
         )
-        hoveredWindow = selectableWindows().first { $0.frame.contains(globalTopLeft) }
+        if let hit = selectableTargets().first(where: { $0.frame.contains(globalTopLeft) }) {
+            hoveredWindow = hit.window
+            hoveredWindowEffectiveFrame = hit.frame
+        } else {
+            hoveredWindow = nil
+            hoveredWindowEffectiveFrame = nil
+        }
     }
 
     private func currentSelectionRect() -> CGRect? {
@@ -254,7 +366,8 @@ private final class AreaOverlayView: NSView {
         }
         if mode.isWindowSelection {
             if let win = hoveredWindow {
-                onComplete?(.window(win, screen))
+                let crop = (win.owningApplication?.bundleIdentifier == "com.apple.dock" && win.windowLayer == 20) ? hoveredWindowEffectiveFrame : nil
+                onComplete?(.window(win, screen, crop))
             } else {
                 onComplete?(nil)
             }
@@ -374,8 +487,11 @@ private final class AreaOverlayView: NSView {
             return
         case 36, 76: // Return / Enter
             if mode.isWindowSelection {
-                if let win = hoveredWindow ?? selectableWindows().first {
-                    onComplete?(.window(win, screen))
+                if let win = hoveredWindow {
+                    let crop = (win.owningApplication?.bundleIdentifier == "com.apple.dock" && win.windowLayer == 20) ? hoveredWindowEffectiveFrame : nil
+                    onComplete?(.window(win, screen, crop))
+                } else if let first = selectableTargets().first {
+                    onComplete?(.window(first.window, screen, first.cropOverride))
                 }
             } else if let rect = currentSelectionRect(), rect.width >= 4, rect.height >= 4 {
                 if showingActionBar {
@@ -484,12 +600,13 @@ private final class AreaOverlayView: NSView {
         ctx.setFillColor(NSColor.black.withAlphaComponent(0.36).cgColor)
 
         if mode.isWindowSelection, let win = hoveredWindow {
+            let effFrame = hoveredWindowEffectiveFrame ?? win.frame
             let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
             let localWinRect = CGRect(
-                x: win.frame.minX - screen.frame.minX,
-                y: win.frame.minY - (primaryMaxY - screen.frame.maxY),
-                width: win.frame.width,
-                height: win.frame.height
+                x: effFrame.minX - screen.frame.minX,
+                y: effFrame.minY - (primaryMaxY - screen.frame.maxY),
+                width: effFrame.width,
+                height: effFrame.height
             )
             let path = CGMutablePath()
             path.addRect(bounds)
@@ -501,11 +618,22 @@ private final class AreaOverlayView: NSView {
             ctx.setLineWidth(3)
             ctx.stroke(localWinRect)
 
-            let title = win.owningApplication?.applicationName ?? win.title ?? "Window"
+            let rawApp = win.owningApplication?.applicationName
+            let title: String
+            if win.owningApplication?.bundleIdentifier == "com.apple.dock" && win.windowLayer == 20 {
+                title = "Dock"
+            } else if win.title == "Menubar" || win.windowLayer == 24 {
+                title = "Menu Bar"
+            } else if win.owningApplication?.bundleIdentifier == "com.apple.notificationcenterui" || win.windowLayer == -2147483601 {
+                let suffix = (win.title ?? "").components(separatedBy: ":").last ?? ""
+                title = suffix.isEmpty ? "Widget" : "Widget • \(suffix)"
+            } else {
+                title = rawApp ?? win.title ?? "Window"
+            }
             let actionPrefix = mode == .recordWindow ? "Record: " : ""
             drawBadge(
-                text: "\(actionPrefix)\(title) • \(Int(win.frame.width))×\(Int(win.frame.height))",
-                near: CGPoint(x: localWinRect.minX + 10, y: max(28, localWinRect.minY + 10)),
+                text: "\(actionPrefix)\(title) • \(Int(effFrame.width))×\(Int(effFrame.height))",
+                near: CGPoint(x: max(10, localWinRect.minX + 10), y: max(28, min(bounds.height - 28, localWinRect.minY + 10))),
                 in: ctx
             )
         } else if let sel = currentSelectionRect() {
