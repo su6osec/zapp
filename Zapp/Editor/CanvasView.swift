@@ -82,6 +82,8 @@ final class CanvasView: NSView {
     var penVariableWidth: Bool = true
     var penSmoothness: Int = 2
     var highlighterCap: HighlighterCapStyle = .round
+    var sliceDirection: SliceDirectionMode = .auto
+    var sliceSeamlessJoin: Bool = false
 
     var selectedAnnotation: ZappAnnotation? {
         selectedAnnotationID.flatMap { id in annotations.first(where: { $0.id == id }) }
@@ -497,10 +499,23 @@ final class CanvasView: NSView {
         ToastHUD.shared.show(message: "Whitespace Trimmed", symbol: "crop")
     }
 
+    func shouldCutHorizontalBand(for rect: CGRect) -> Bool {
+        switch sliceDirection {
+        case .horizontal: return true
+        case .vertical: return false
+        case .auto: return rect.height >= rect.width
+        }
+    }
+
     func applySliceCutout(stripRect: CGRect) {
         let localRect = stripRect.offsetBy(dx: -imageOrigin.x, dy: -imageOrigin.y)
-        let isHorizontalStrip = localRect.width >= localRect.height
-        guard let sliced = BackdropRenderer.sliceCutout(in: baseImage, stripRect: localRect, isHorizontalStrip: isHorizontalStrip) else { return }
+        let isHorizontalStrip = shouldCutHorizontalBand(for: localRect)
+        guard let sliced = BackdropRenderer.sliceCutout(
+            in: baseImage,
+            stripRect: localRect,
+            isHorizontalStrip: isHorizontalStrip,
+            seamlessJoin: sliceSeamlessJoin
+        ) else { return }
         let prev = captureUndoState()
         let oldSize = CGSize(width: baseImage.width, height: baseImage.height)
         baseImage = sliced
@@ -511,20 +526,27 @@ final class CanvasView: NSView {
 
         if isHorizontalStrip {
             let deltaH = CGFloat(sliced.height) - oldSize.height
-            let cutMidY = localRect.midY
-            annotations = annotations.map {
+            let cutMinY = localRect.minY
+            let cutMaxY = localRect.maxY
+            annotations = annotations.compactMap {
                 var copy = $0
-                if copy.boundingBox.midY > cutMidY {
+                let box = copy.boundingBox
+                // Drop annotations wholly inside the removed slice
+                if box.minY >= cutMinY && box.maxY <= cutMaxY { return nil }
+                if box.midY > cutMaxY || box.midY > localRect.midY {
                     copy.translate(dx: 0, dy: deltaH)
                 }
                 return copy
             }
         } else {
             let deltaW = CGFloat(sliced.width) - oldSize.width
-            let cutMidX = localRect.midX
-            annotations = annotations.map {
+            let cutMinX = localRect.minX
+            let cutMaxX = localRect.maxX
+            annotations = annotations.compactMap {
                 var copy = $0
-                if copy.boundingBox.midX > cutMidX {
+                let box = copy.boundingBox
+                if box.minX >= cutMinX && box.maxX <= cutMaxX { return nil }
+                if box.midX > cutMaxX || box.midX > localRect.midX {
                     copy.translate(dx: deltaW, dy: 0)
                 }
                 return copy
@@ -2263,9 +2285,9 @@ final class CanvasView: NSView {
             ctx.setLineDash(phase: 0, lengths: [])
         }
 
-        // Slice Cutout strip preview
+        // Slice Cutout strip preview (uses exact same direction logic as applySliceCutout)
         if let strip = sliceStripRect {
-            let isHoriz = strip.width >= strip.height
+            let isHoriz = shouldCutHorizontalBand(for: strip)
             let highlight = isHoriz
                 ? CGRect(x: 0, y: strip.minY, width: canvasSize.width, height: strip.height)
                 : CGRect(x: strip.minX, y: 0, width: strip.width, height: canvasSize.height)
@@ -2274,6 +2296,8 @@ final class CanvasView: NSView {
             ctx.setStrokeColor(NSColor.systemRed.cgColor)
             ctx.setLineWidth(1.5 / zoomScale)
             ctx.stroke(highlight)
+            let badgeText = isHoriz ? "Cut −\(Int(round(strip.height)))px height" : "Cut −\(Int(round(strip.width)))px width"
+            drawCanvasBadge(text: badgeText, at: CGPoint(x: highlight.minX + 12 / zoomScale, y: highlight.midY - 12 / zoomScale), in: ctx)
         }
 
         // Screen Ruler Preview

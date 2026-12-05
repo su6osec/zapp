@@ -142,6 +142,12 @@ enum HighlighterCapStyle: String, Codable, CaseIterable {
     case square
 }
 
+enum SliceDirectionMode: String, Codable, CaseIterable {
+    case auto
+    case horizontal
+    case vertical
+}
+
 enum TextRedactMode: String, Codable, CaseIterable {
     case blur
     case erase

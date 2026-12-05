@@ -919,24 +919,29 @@ enum BackdropRenderer {
         return cgImage.cropping(to: crop)
     }
 
-    /// Slices out a middle horizontal or vertical band and joins the halves with a clean zig-zag tear seam.
-    static func sliceCutout(in cgImage: CGImage, stripRect: CGRect, isHorizontalStrip: Bool) -> CGImage? {
+    /// Slices out a middle horizontal or vertical band and joins the halves either seamlessly (0px)
+    /// or with a clean translucent zig-zag tear seam that preserves rounded/transparent window edges.
+    static func sliceCutout(
+        in cgImage: CGImage,
+        stripRect: CGRect,
+        isHorizontalStrip: Bool,
+        seamlessJoin: Bool = false
+    ) -> CGImage? {
         let w = cgImage.width
         let h = cgImage.height
-        let seamH = 12
+        let seamH = seamlessJoin ? 0 : 14
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
 
         if isHorizontalStrip {
-            let cutTop = max(8, min(h - 16, Int(round(stripRect.minY))))
-            let cutBot = max(cutTop + 8, min(h - 8, Int(round(stripRect.maxY))))
+            let cutTop = max(4, min(h - 12, Int(round(stripRect.minY))))
+            let cutBot = max(cutTop + 6, min(h - 4, Int(round(stripRect.maxY))))
             let topH = cutTop
             let botH = h - cutBot
             let outH = topH + seamH + botH
-            guard outH > 16,
+            guard outH >= 8,
                   let ctx = CGContext(data: nil, width: w, height: outH, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
 
-            ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0).cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: w, height: outH))
+            ctx.clear(CGRect(x: 0, y: 0, width: w, height: outH))
 
             if let topCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: w, height: topH)) {
                 ctx.draw(topCrop, in: CGRect(x: 0, y: botH + seamH, width: w, height: topH))
@@ -945,32 +950,40 @@ enum BackdropRenderer {
                 ctx.draw(botCrop, in: CGRect(x: 0, y: 0, width: w, height: botH))
             }
 
-            // Draw subtle zig-zag tear lines inside the seam gap (bottom-up CGContext coordinates)
-            let midY = CGFloat(botH) + CGFloat(seamH) / 2
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
-            ctx.setLineWidth(1.5)
-            let step: CGFloat = 14
-            var x: CGFloat = 0
-            ctx.move(to: CGPoint(x: 0, y: midY - 3))
-            var up = true
-            while x < CGFloat(w) {
-                x += step
-                ctx.addLine(to: CGPoint(x: min(CGFloat(w), x), y: up ? midY + 3 : midY - 3))
-                up.toggle()
+            if !seamlessJoin {
+                // Draw subtle torn seam only across opaque content bounds so transparent margins stay clear
+                let opaqueSpan = opaqueHorizontalSpan(in: cgImage, nearRow: min(h - 1, cutTop))
+                let seamMinX = CGFloat(opaqueSpan.minX)
+                let seamMaxX = CGFloat(opaqueSpan.maxX)
+                let midY = CGFloat(botH) + CGFloat(seamH) / 2
+                let bandRect = CGRect(x: seamMinX, y: CGFloat(botH), width: max(1, seamMaxX - seamMinX), height: CGFloat(seamH))
+                ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.85).cgColor)
+                ctx.fill(bandRect)
+
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.82).cgColor)
+                ctx.setLineWidth(1.6)
+                let step: CGFloat = 14
+                var x = seamMinX
+                ctx.move(to: CGPoint(x: seamMinX, y: midY - 3.5))
+                var up = true
+                while x < seamMaxX {
+                    x += step
+                    ctx.addLine(to: CGPoint(x: min(seamMaxX, x), y: up ? midY + 3.5 : midY - 3.5))
+                    up.toggle()
+                }
+                ctx.strokePath()
             }
-            ctx.strokePath()
             return ctx.makeImage()
         } else {
-            let cutLeft = max(8, min(w - 16, Int(round(stripRect.minX))))
-            let cutRight = max(cutLeft + 8, min(w - 8, Int(round(stripRect.maxX))))
+            let cutLeft = max(4, min(w - 12, Int(round(stripRect.minX))))
+            let cutRight = max(cutLeft + 6, min(w - 4, Int(round(stripRect.maxX))))
             let leftW = cutLeft
             let rightW = w - cutRight
             let outW = leftW + seamH + rightW
-            guard outW > 16,
+            guard outW >= 8,
                   let ctx = CGContext(data: nil, width: outW, height: h, bitsPerComponent: 8, bytesPerRow: outW * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
 
-            ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 1.0).cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: outW, height: h))
+            ctx.clear(CGRect(x: 0, y: 0, width: outW, height: h))
 
             if let leftCrop = cgImage.cropping(to: CGRect(x: 0, y: 0, width: leftW, height: h)) {
                 ctx.draw(leftCrop, in: CGRect(x: 0, y: 0, width: leftW, height: h))
@@ -979,21 +992,52 @@ enum BackdropRenderer {
                 ctx.draw(rightCrop, in: CGRect(x: leftW + seamH, y: 0, width: rightW, height: h))
             }
 
-            let midX = CGFloat(leftW) + CGFloat(seamH) / 2
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.75).cgColor)
-            ctx.setLineWidth(1.5)
-            let step: CGFloat = 14
-            var y: CGFloat = 0
-            ctx.move(to: CGPoint(x: midX - 3, y: 0))
-            var right = true
-            while y < CGFloat(h) {
-                y += step
-                ctx.addLine(to: CGPoint(x: right ? midX + 3 : midX - 3, y: min(CGFloat(h), y)))
-                right.toggle()
+            if !seamlessJoin {
+                let opaqueSpan = opaqueVerticalSpan(in: cgImage, nearCol: min(w - 1, cutLeft))
+                let seamMinY = CGFloat(h - opaqueSpan.maxY)
+                let seamMaxY = CGFloat(h - opaqueSpan.minY)
+                let midX = CGFloat(leftW) + CGFloat(seamH) / 2
+                let bandRect = CGRect(x: CGFloat(leftW), y: seamMinY, width: CGFloat(seamH), height: max(1, seamMaxY - seamMinY))
+                ctx.setFillColor(NSColor(srgbRed: 0.14, green: 0.15, blue: 0.18, alpha: 0.85).cgColor)
+                ctx.fill(bandRect)
+
+                ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.82).cgColor)
+                ctx.setLineWidth(1.6)
+                let step: CGFloat = 14
+                var y = seamMinY
+                ctx.move(to: CGPoint(x: midX - 3.5, y: seamMinY))
+                var right = true
+                while y < seamMaxY {
+                    y += step
+                    ctx.addLine(to: CGPoint(x: right ? midX + 3.5 : midX - 3.5, y: min(seamMaxY, y)))
+                    right.toggle()
+                }
+                ctx.strokePath()
             }
-            ctx.strokePath()
             return ctx.makeImage()
         }
+    }
+
+    private static func opaqueHorizontalSpan(in cgImage: CGImage, nearRow row: Int) -> (minX: Int, maxX: Int) {
+        let w = cgImage.width
+        guard w > 0, let buf = BitmapBuffer(cgImage: cgImage) else { return (0, w) }
+        let y = max(0, min(cgImage.height - 1, row))
+        var minX = 0
+        var maxX = w
+        while minX < w - 1 && buf.pixel(x: minX, y: y).a < 32 { minX += 1 }
+        while maxX > minX + 1 && buf.pixel(x: maxX - 1, y: y).a < 32 { maxX -= 1 }
+        return (maxX - minX > 16) ? (minX, maxX) : (0, w)
+    }
+
+    private static func opaqueVerticalSpan(in cgImage: CGImage, nearCol col: Int) -> (minY: Int, maxY: Int) {
+        let h = cgImage.height
+        guard h > 0, let buf = BitmapBuffer(cgImage: cgImage) else { return (0, h) }
+        let x = max(0, min(cgImage.width - 1, col))
+        var minY = 0
+        var maxY = h
+        while minY < h - 1 && buf.pixel(x: x, y: minY).a < 32 { minY += 1 }
+        while maxY > minY + 1 && buf.pixel(x: x, y: maxY - 1).a < 32 { maxY -= 1 }
+        return (maxY - minY > 16) ? (minY, maxY) : (0, h)
     }
 
     static func combineImages(

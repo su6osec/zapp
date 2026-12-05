@@ -770,7 +770,26 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
             return
         }
         if activeTool == .sliceCutout {
-            contextAreaStack.addArrangedSubview(makeContextLabel("Drag across a horizontal or vertical band to remove dead space"))
+            let dirSeg = NSSegmentedControl(
+                labels: ["Auto", "Horiz Row", "Vert Col"],
+                trackingMode: .selectOne,
+                target: self,
+                action: #selector(ctxSliceDirectionChanged(_:))
+            )
+            dirSeg.controlSize = .small
+            dirSeg.selectedSegment = canvasView.sliceDirection == .auto ? 0 : (canvasView.sliceDirection == .horizontal ? 1 : 2)
+
+            let seamSeg = NSSegmentedControl(
+                labels: ["Torn Seam", "Clean Join"],
+                trackingMode: .selectOne,
+                target: self,
+                action: #selector(ctxSliceSeamChanged(_:))
+            )
+            seamSeg.controlSize = .small
+            seamSeg.selectedSegment = canvasView.sliceSeamlessJoin ? 1 : 0
+
+            let hint = makeContextLabel("Drag vertically to cut rows, horizontally to cut columns")
+            for v in [dirSeg, seamSeg, hint] { contextAreaStack.addArrangedSubview(v) }
             return
         }
         if activeTool == .ruler {
@@ -936,6 +955,14 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     @objc private func ctxEraseSelection() { canvasView.eraseRasterSelectionObject() }
     @objc private func ctxClearSelection() { canvasView.clearRasterSelection() }
     @objc private func ctxResetSteps() { canvasView.resetStepCounter() }
+
+    @objc private func ctxSliceDirectionChanged(_ sender: NSSegmentedControl) {
+        canvasView.sliceDirection = sender.selectedSegment == 1 ? .horizontal : (sender.selectedSegment == 2 ? .vertical : .auto)
+    }
+
+    @objc private func ctxSliceSeamChanged(_ sender: NSSegmentedControl) {
+        canvasView.sliceSeamlessJoin = (sender.selectedSegment == 1)
+    }
 
     @objc private func ctxRedactModeChanged(_ sender: NSSegmentedControl) {
         let useBlur = (sender.selectedSegment == 1)
