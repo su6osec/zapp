@@ -150,15 +150,20 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
         let screenFrame = screen.frame
 
         let folder = AppSettings.shared.resolveSaveFolderURL()
-        let base = ExportManager.expandFilenameTemplate(
-            template: AppSettings.shared.filenameTemplate,
+        let base = ExportManager.generateConfiguredFilename(
             sourceAppName: "Recording",
             width: Int(regionRect.width),
-            height: Int(regionRect.height)
+            height: Int(regionRect.height),
+            mediaType: "Video",
+            incrementCounter: true
         )
         let ext = isGIFMode ? "gif" : "mp4"
-        let url = folder.appendingPathComponent("\(base).\(ext)")
-        try? FileManager.default.removeItem(at: url)
+        var url = folder.appendingPathComponent("\(base).\(ext)")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent("\(base) (\(suffix)).\(ext)")
+            suffix += 1
+        }
         self.outputURL = url
 
         Task { @MainActor in

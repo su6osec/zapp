@@ -516,11 +516,7 @@ struct SettingsView: View {
                 }
                 .padding(.vertical, 2)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField("Filename Template", text: $settings.filenameTemplate)
-                    settingCaption("Pattern for exported filenames. Supported tokens: {date}, {time}, {app}, {w}x{h}.")
-                }
-                .padding(.vertical, 2)
+                FilenameBuilderView(settings: settings)
 
                 describedPicker(
                     "Image Format",
@@ -544,5 +540,437 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: - Smart Visual Filename Builder (Prefix + Preset Dropdown + Draggable Custom Tags + Live Preview)
+
+private struct FilenameBuilderView: View {
+    @ObservedObject var settings: AppSettings
+    @State private var lastNonCustomPreset: FilenamePreset = .nameDateTime
+    @State private var draggingTagIndex: Int?
+
+    private var livePreviews: (screenshot: String, video: String) {
+        _ = settings.filenamePrefix
+        _ = settings.filenamePreset
+        _ = settings.filenameCustomTags
+        _ = settings.filenameSeparator
+        _ = settings.filenameNextNumber
+        _ = settings.exportFormat
+        _ = settings.downscaleTo1x
+        _ = settings.recordingFormat
+        return ExportManager.previewFilenames()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Top Controls: Editable Name + Preset Dropdown + Custom Button
+            HStack(spacing: 8) {
+                Text("Filename")
+                    .font(.body)
+
+                Spacer(minLength: 8)
+
+                TextField("", text: $settings.filenamePrefix, prompt: Text("Zapp"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 112)
+                    .help("Base name placed before tags (editable to any name)")
+
+                Text("+")
+                    .font(.caption.weight(.bold))
+                    .foregroundColor(.secondary)
+
+                Picker("", selection: $settings.filenamePreset) {
+                    ForEach(FilenamePreset.allCases) { preset in
+                        Text(preset == .custom ? "Custom Tags" : preset.title).tag(preset)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize(horizontal: true, vertical: false)
+                .onChange(of: settings.filenamePreset) { oldVal, newVal in
+                    if newVal != .custom {
+                        lastNonCustomPreset = newVal
+                    } else if oldVal != .custom && settings.filenameCustomTags.isEmpty {
+                        settings.filenameCustomTags = oldVal.defaultTags
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        if settings.filenamePreset == .custom {
+                            settings.filenamePreset = lastNonCustomPreset
+                        } else {
+                            let currentPreset = settings.filenamePreset
+                            lastNonCustomPreset = currentPreset
+                            let matchesAnyPreset = FilenamePreset.allCases.contains {
+                                $0 != .custom && $0.defaultTags == settings.filenameCustomTags
+                            }
+                            if settings.filenameCustomTags.isEmpty || matchesAnyPreset {
+                                settings.filenameCustomTags = currentPreset.defaultTags
+                            }
+                            settings.filenamePreset = .custom
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Custom")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(settings.filenamePreset == .custom ? Color.accentColor : Color.primary.opacity(0.08))
+                    )
+                    .foregroundColor(settings.filenamePreset == .custom ? .white : .primary)
+                }
+                .buttonStyle(.plain)
+                .help("Customize and drag naming tags cleanly")
+            }
+
+            Text("Edit the base name (default Zapp) and pick a pattern or click Custom to drag tags.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            // Custom Draggable Tag Builder (when Custom is active)
+            if settings.filenamePreset == .custom {
+                VStack(alignment: .leading, spacing: 9) {
+                    // Separator & Counter row
+                    HStack(spacing: 10) {
+                        Text("Separator:")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Picker("", selection: $settings.filenameSeparator) {
+                            ForEach(FilenameSeparator.allCases) { sep in
+                                Text(sep.label).tag(sep)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+
+                        Spacer()
+
+                        if settings.filenameCustomTags.contains(.number) {
+                            Button("Reset #\(String(format: "%03d", settings.filenameNextNumber)) → #001") {
+                                settings.filenameNextNumber = 1
+                            }
+                            .font(.caption)
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    // Active Naming Track (Editable Base Name -> Draggable Tag Sequence)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Active Pattern (drag tags to reorder or drop new tags below):")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary)
+
+                        WrappingTagLayout(spacing: 6, lineSpacing: 6) {
+                            let prefixTrimmed = settings.filenamePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !prefixTrimmed.isEmpty {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "textformat")
+                                        .font(.system(size: 10, weight: .semibold))
+                                    Text(prefixTrimmed)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.accentColor.opacity(0.18))
+                                .foregroundColor(.accentColor)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(Color.accentColor.opacity(0.45), lineWidth: 1)
+                                )
+                                .cornerRadius(7)
+                                .help("Editable Base Name (change in text field above)")
+                            }
+
+                            ForEach(Array(settings.filenameCustomTags.enumerated()), id: \.offset) { idx, tag in
+                                activeTagPill(tag, index: idx)
+                                    .onDrag {
+                                        draggingTagIndex = idx
+                                        return NSItemProvider(object: "move:\(idx)" as NSString)
+                                    }
+                                    .onDrop(
+                                        of: [UTType.text],
+                                        delegate: FilenameTagDropDelegate(
+                                            targetIndex: idx,
+                                            tags: $settings.filenameCustomTags,
+                                            draggingIndex: $draggingTagIndex
+                                        )
+                                    )
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.05))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+                        )
+                        .cornerRadius(8)
+                        .onDrop(
+                            of: [UTType.text],
+                            delegate: FilenameContainerAppendDelegate(
+                                tags: $settings.filenameCustomTags,
+                                draggingIndex: $draggingTagIndex
+                            )
+                        )
+                    }
+
+                    // Available Tags Palette (Drag or Click to Append)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Available Tags (drag onto pattern above or click to add):")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.secondary)
+
+                        WrappingTagLayout(spacing: 6, lineSpacing: 6) {
+                            ForEach(FilenameTag.allCases) { tag in
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.14)) {
+                                        settings.filenameCustomTags.append(tag)
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: tag.symbolName)
+                                            .font(.system(size: 10))
+                                        Text(tag.title)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .lineLimit(1)
+                                        Image(systemName: "plus.circle.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.primary.opacity(0.06))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
+                                    )
+                                    .cornerRadius(7)
+                                }
+                                .buttonStyle(.plain)
+                                .onDrag {
+                                    draggingTagIndex = nil
+                                    return NSItemProvider(object: "add:\(tag.rawValue)" as NSString)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+                .background(Color.primary.opacity(0.035))
+                .cornerRadius(9)
+            }
+
+            // Live Screenshot & Video Saved Output Preview
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 7) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.accentColor)
+                        .frame(width: 14)
+                    Text("Screenshot:")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    Text(livePreviews.screenshot)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                HStack(spacing: 7) {
+                    Image(systemName: "film")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.red)
+                        .frame(width: 14)
+                    Text("Recording:")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(.secondary)
+                    Text(livePreviews.video)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.75)
+            )
+            .cornerRadius(8)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func activeTagPill(_ tag: FilenameTag, index: Int) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundColor(.secondary)
+            Image(systemName: tag.symbolName)
+                .font(.system(size: 10.5))
+                .foregroundColor(.accentColor)
+            Text(tag.title)
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+            Button {
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    if settings.filenameCustomTags.count > 1 || !settings.filenamePrefix.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        settings.filenameCustomTags.remove(at: index)
+                    }
+                }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Remove tag")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Color(NSColor.controlBackgroundColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(Color.primary.opacity(0.16), lineWidth: 0.85)
+        )
+        .cornerRadius(7)
+    }
+}
+
+private struct FilenameTagDropDelegate: DropDelegate {
+    let targetIndex: Int
+    @Binding var tags: [FilenameTag]
+    @Binding var draggingIndex: Int?
+
+    func dropEntered(info: DropInfo) {
+        guard let from = draggingIndex,
+              from != targetIndex,
+              from >= 0, from < tags.count,
+              targetIndex >= 0, targetIndex < tags.count else { return }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            let item = tags.remove(at: from)
+            tags.insert(item, at: targetIndex)
+            draggingIndex = targetIndex
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: draggingIndex != nil ? .move : .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        if draggingIndex != nil {
+            draggingIndex = nil
+            return true
+        }
+        guard let provider = info.itemProviders(for: [UTType.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { item, _ in
+            guard let str = item as? String, str.hasPrefix("add:") else { return }
+            let raw = String(str.dropFirst(4))
+            if let tag = FilenameTag(rawValue: raw) {
+                DispatchQueue.main.async {
+                    let insertAt = max(0, min(tags.count, targetIndex))
+                    tags.insert(tag, at: insertAt)
+                }
+            }
+        }
+        return true
+    }
+}
+
+private struct FilenameContainerAppendDelegate: DropDelegate {
+    @Binding var tags: [FilenameTag]
+    @Binding var draggingIndex: Int?
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: draggingIndex != nil ? .move : .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        if draggingIndex != nil {
+            draggingIndex = nil
+            return true
+        }
+        guard let provider = info.itemProviders(for: [UTType.text]).first else { return false }
+        provider.loadObject(ofClass: NSString.self) { item, _ in
+            guard let str = item as? String, str.hasPrefix("add:") else { return }
+            let raw = String(str.dropFirst(4))
+            if let tag = FilenameTag(rawValue: raw) {
+                DispatchQueue.main.async {
+                    tags.append(tag)
+                }
+            }
+        }
+        return true
+    }
+}
+
+/// Horizontal tag-wrapping layout so each tag pill keeps its natural intrinsic width cleanly.
+private struct WrappingTagLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var curX: CGFloat = 0
+        var curY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if curX > 0 && curX + size.width > maxWidth {
+                curX = 0
+                curY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            usedWidth = max(usedWidth, curX + size.width)
+            curX += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(
+            width: maxWidth.isFinite ? maxWidth : usedWidth,
+            height: curY + lineHeight
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var curX = bounds.minX
+        var curY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if curX > bounds.minX && curX + size.width > bounds.maxX {
+                curX = bounds.minX
+                curY += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: curX, y: curY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(size)
+            )
+            curX += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }

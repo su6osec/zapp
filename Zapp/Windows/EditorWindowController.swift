@@ -1775,7 +1775,7 @@ private final class DraggableLogoView: NSView, NSDraggingSource, NSFilePromisePr
     func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
         let w = Int(canvasView?.canvasSize.width ?? 800)
         let h = Int(canvasView?.canvasSize.height ?? 600)
-        return ExportManager.expandFilenameTemplate(template: AppSettings.shared.filenameTemplate, sourceAppName: sourceAppName, width: w, height: h) + ".png"
+        return ExportManager.generateConfiguredFilename(sourceAppName: sourceAppName, width: w, height: h, mediaType: "Screenshot", incrementCounter: true) + ".png"
     }
 
     func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {

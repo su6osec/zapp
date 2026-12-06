@@ -92,6 +92,125 @@ enum ExportFormatMode: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum FilenameTag: String, CaseIterable, Codable, Identifiable {
+    case dateTime = "dateTime"
+    case date = "date"
+    case time = "time"
+    case number = "number"
+    case app = "app"
+    case mediaType = "mediaType"
+    case resolution = "resolution"
+    case zapp = "zapp"
+    case yearMonth = "yearMonth"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dateTime: return "Date & Time"
+        case .date: return "Date"
+        case .time: return "Time"
+        case .number: return "Number"
+        case .app: return "App"
+        case .mediaType: return "Type"
+        case .resolution: return "Size"
+        case .zapp: return "Zapp"
+        case .yearMonth: return "Month"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .dateTime: return "calendar.badge.clock"
+        case .date: return "calendar"
+        case .time: return "clock"
+        case .number: return "number"
+        case .app: return "macwindow"
+        case .mediaType: return "photo.on.rectangle"
+        case .resolution: return "aspectratio"
+        case .zapp: return "bolt.fill"
+        case .yearMonth: return "calendar.day.timeline.left"
+        }
+    }
+
+    var tokenString: String {
+        switch self {
+        case .dateTime: return "{date} at {time}"
+        case .date: return "{date}"
+        case .time: return "{time}"
+        case .number: return "{number}"
+        case .app: return "{app}"
+        case .mediaType: return "{type}"
+        case .resolution: return "{w}x{h}"
+        case .zapp: return "Zapp"
+        case .yearMonth: return "{month}"
+        }
+    }
+}
+
+enum FilenamePreset: String, CaseIterable, Codable, Identifiable {
+    case nameDateTime = "nameDateTime"
+    case nameNumber = "nameNumber"
+    case nameDate = "nameDate"
+    case nameTime = "nameTime"
+    case nameAppDateTime = "nameAppDateTime"
+    case nameNumberDate = "nameNumberDate"
+    case nameTypeSize = "nameTypeSize"
+    case custom = "custom"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .nameDateTime: return "Date & Time"
+        case .nameNumber: return "Number (001, 002…)"
+        case .nameDate: return "Date"
+        case .nameTime: return "Time"
+        case .nameAppDateTime: return "App + Date & Time"
+        case .nameNumberDate: return "Number + Date"
+        case .nameTypeSize: return "Type + Resolution"
+        case .custom: return "Custom…"
+        }
+    }
+
+    var defaultTags: [FilenameTag] {
+        switch self {
+        case .nameDateTime: return [.dateTime]
+        case .nameNumber: return [.number]
+        case .nameDate: return [.date]
+        case .nameTime: return [.time]
+        case .nameAppDateTime: return [.app, .dateTime]
+        case .nameNumberDate: return [.number, .date]
+        case .nameTypeSize: return [.mediaType, .resolution]
+        case .custom: return [.dateTime]
+        }
+    }
+}
+
+enum FilenameSeparator: String, CaseIterable, Codable, Identifiable {
+    case space = "space"
+    case dash = "dash"
+    case underscore = "underscore"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .space: return "Space"
+        case .dash: return "-"
+        case .underscore: return "_"
+        }
+    }
+
+    var character: String {
+        switch self {
+        case .space: return " "
+        case .dash: return "-"
+        case .underscore: return "_"
+        }
+    }
+}
+
 struct HotkeyBinding: Codable, Equatable {
     var keyCode: UInt32
     var modifiers: UInt32
@@ -370,6 +489,48 @@ final class AppSettings: ObservableObject {
     @Published var filenameTemplate: String {
         didSet { defaults.set(filenameTemplate, forKey: "filenameTemplate") }
     }
+    @Published var filenamePrefix: String {
+        didSet {
+            defaults.set(filenamePrefix, forKey: "filenamePrefix")
+            syncFilenameTemplateString()
+        }
+    }
+    @Published var filenamePreset: FilenamePreset {
+        didSet {
+            defaults.set(filenamePreset.rawValue, forKey: "filenamePreset")
+            syncFilenameTemplateString()
+        }
+    }
+    @Published var filenameCustomTags: [FilenameTag] {
+        didSet {
+            defaults.set(filenameCustomTags.map(\.rawValue), forKey: "filenameCustomTags")
+            syncFilenameTemplateString()
+        }
+    }
+    @Published var filenameSeparator: FilenameSeparator {
+        didSet {
+            defaults.set(filenameSeparator.rawValue, forKey: "filenameSeparator")
+            syncFilenameTemplateString()
+        }
+    }
+    @Published var filenameNextNumber: Int {
+        didSet { defaults.set(max(1, filenameNextNumber), forKey: "filenameNextNumber") }
+    }
+
+    var effectiveFilenameTags: [FilenameTag] {
+        filenamePreset == .custom ? filenameCustomTags : filenamePreset.defaultTags
+    }
+
+    private func syncFilenameTemplateString() {
+        let sep = filenameSeparator.character
+        let tags = effectiveFilenameTags.map(\.tokenString)
+        let prefix = filenamePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = (prefix.isEmpty ? [] : [prefix]) + tags
+        let built = all.joined(separator: sep)
+        if !built.isEmpty && filenameTemplate != built {
+            filenameTemplate = built
+        }
+    }
     @Published var exportFormat: ExportFormatMode {
         didSet { defaults.set(exportFormat.rawValue, forKey: "exportFormat") }
     }
@@ -503,6 +664,12 @@ final class AppSettings: ObservableObject {
         screenshotShadowRadius = (defaults.object(forKey: "screenshotShadowRadius") as? Double).map { CGFloat($0) } ?? 28.0
         windowSolidColorHex = defaults.string(forKey: "windowSolidColorHex") ?? "#1E293B"
         reverseScrollDirection = defaults.bool(forKey: "reverseScrollDirection")
+        filenamePrefix = defaults.string(forKey: "filenamePrefix") ?? "Zapp"
+        filenamePreset = FilenamePreset(rawValue: defaults.string(forKey: "filenamePreset") ?? "") ?? .nameDateTime
+        let storedTags = (defaults.stringArray(forKey: "filenameCustomTags") ?? []).compactMap { FilenameTag(rawValue: $0) }
+        filenameCustomTags = storedTags.isEmpty ? [.dateTime] : storedTags
+        filenameSeparator = FilenameSeparator(rawValue: defaults.string(forKey: "filenameSeparator") ?? "") ?? .space
+        filenameNextNumber = max(1, defaults.object(forKey: "filenameNextNumber") as? Int ?? 1)
         filenameTemplate = defaults.string(forKey: "filenameTemplate") ?? "Zapp {date} at {time}"
         exportFormat = ExportFormatMode(rawValue: defaults.string(forKey: "exportFormat") ?? "") ?? .auto
         downscaleTo1x = defaults.bool(forKey: "downscaleTo1x")

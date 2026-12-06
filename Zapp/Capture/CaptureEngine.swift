@@ -967,11 +967,12 @@ private final class ClickablePreviewImageView: NSImageView, NSDraggingSource, NS
     func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
         let w = sourceCGImage?.width ?? 0
         let h = sourceCGImage?.height ?? 0
-        let base = ExportManager.expandFilenameTemplate(
-            template: AppSettings.shared.filenameTemplate,
+        let base = ExportManager.generateConfiguredFilename(
             sourceAppName: sourceAppName,
             width: w,
-            height: h
+            height: h,
+            mediaType: "Screenshot",
+            incrementCounter: true
         )
         return "\(base).png"
     }

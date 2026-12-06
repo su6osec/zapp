@@ -176,35 +176,109 @@ enum ExportManager {
         template: String,
         sourceAppName: String,
         width: Int,
-        height: Int
+        height: Int,
+        mediaType: String = "Screenshot",
+        numberValue: Int? = nil
     ) -> String {
         let now = Date()
         let dateFmt = DateFormatter()
         dateFmt.dateFormat = "yyyy-MM-dd"
         let timeFmt = DateFormatter()
         timeFmt.dateFormat = "HH-mm-ss"
+        let monthFmt = DateFormatter()
+        monthFmt.dateFormat = "yyyy-MM"
 
         let safeApp = sourceAppName
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let seqNum = max(1, numberValue ?? AppSettings.shared.filenameNextNumber)
+        let seqStr = String(format: "%03d", seqNum)
+
         var name = template.isEmpty ? "Zapp {date} at {time}" : template
         name = name.replacingOccurrences(of: "{date}", with: dateFmt.string(from: now))
         name = name.replacingOccurrences(of: "{time}", with: timeFmt.string(from: now))
+        name = name.replacingOccurrences(of: "{month}", with: monthFmt.string(from: now))
+        name = name.replacingOccurrences(of: "{number}", with: seqStr)
+        name = name.replacingOccurrences(of: "{type}", with: mediaType)
         name = name.replacingOccurrences(of: "{app}", with: safeApp.isEmpty ? "Screen" : safeApp)
         name = name.replacingOccurrences(of: "{w}x{h}", with: "\(width)x\(height)")
         name = name.replacingOccurrences(of: "{w}", with: "\(width)")
         name = name.replacingOccurrences(of: "{h}", with: "\(height)")
-        // Prevent path traversal or illegal filename characters from custom templates / window titles
-        name = name
+        return sanitizeFilenameComponent(name)
+    }
+
+    private static func sanitizeFilenameComponent(_ raw: String) -> String {
+        let cleaned = raw
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: "\\", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .replacingOccurrences(of: "\0", with: "")
             .replacingOccurrences(of: "..", with: "-")
             .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        return name.isEmpty ? "Zapp Capture" : name
+        return cleaned.isEmpty ? "Zapp Capture" : cleaned
+    }
+
+    static func generateConfiguredFilename(
+        sourceAppName: String,
+        width: Int,
+        height: Int,
+        mediaType: String = "Screenshot",
+        incrementCounter: Bool = false
+    ) -> String {
+        let settings = AppSettings.shared
+        let sep = settings.filenameSeparator.character
+        let tags = settings.effectiveFilenameTags
+        let prefix = settings.filenamePrefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTemplate = (prefix.isEmpty && tags.isEmpty)
+            ? settings.filenameTemplate
+            : ((prefix.isEmpty ? [] : [prefix]) + tags.map(\.tokenString)).joined(separator: sep)
+
+        let usesNumber = tags.contains(.number) || rawTemplate.contains("{number}")
+        let currentNumber = max(1, settings.filenameNextNumber)
+        let expanded = expandFilenameTemplate(
+            template: rawTemplate,
+            sourceAppName: sourceAppName,
+            width: width,
+            height: height,
+            mediaType: mediaType,
+            numberValue: currentNumber
+        )
+        if incrementCounter && usesNumber {
+            settings.filenameNextNumber = currentNumber + 1
+        }
+        return expanded
+    }
+
+    static func previewFilenames() -> (screenshot: String, video: String) {
+        let settings = AppSettings.shared
+        let sampleW = settings.downscaleTo1x ? 735 : 1470
+        let sampleH = settings.downscaleTo1x ? 478 : 956
+        let shotBase = generateConfiguredFilename(
+            sourceAppName: "Terminal",
+            width: sampleW,
+            height: sampleH,
+            mediaType: "Screenshot",
+            incrementCounter: false
+        )
+        let shotExt: String
+        switch settings.exportFormat {
+        case .auto, .png: shotExt = "png"
+        case .jpeg: shotExt = "jpg"
+        case .webp: shotExt = "webp"
+        case .heic: shotExt = "heic"
+        }
+
+        let vidBase = generateConfiguredFilename(
+            sourceAppName: "Recording",
+            width: 1920,
+            height: 1080,
+            mediaType: "Video",
+            incrementCounter: false
+        )
+        let vidExt = (settings.recordingFormat == "gif") ? "gif" : "mp4"
+        return ("\(shotBase).\(shotExt)", "\(vidBase).\(vidExt)")
     }
 
     /// Determines PNG (text/UI heavy, crisp edges) vs JPEG (graphic/photo heavy) when `exportFormat == .auto`.
@@ -356,11 +430,12 @@ enum ExportManager {
 
         let folder = AppSettings.shared.resolveSaveFolderURL()
         let encoded = try encode(cgImage: cgImage)
-        let base = expandFilenameTemplate(
-            template: AppSettings.shared.filenameTemplate,
+        let base = generateConfiguredFilename(
             sourceAppName: sourceAppName,
             width: cgImage.width,
-            height: cgImage.height
+            height: cgImage.height,
+            mediaType: "Screenshot",
+            incrementCounter: true
         )
         var targetURL = folder.appendingPathComponent("\(base).\(encoded.ext)")
         var counter = 2
@@ -380,11 +455,12 @@ enum ExportManager {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         let defaultExt = resolveFormat(for: cgImage).ext
-        let base = expandFilenameTemplate(
-            template: AppSettings.shared.filenameTemplate,
+        let base = generateConfiguredFilename(
             sourceAppName: sourceAppName,
             width: cgImage.width,
-            height: cgImage.height
+            height: cgImage.height,
+            mediaType: "Screenshot",
+            incrementCounter: false
         )
         panel.nameFieldStringValue = "\(base).\(defaultExt)"
         panel.allowsOtherFileTypes = true
