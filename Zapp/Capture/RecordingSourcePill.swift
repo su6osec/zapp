@@ -136,6 +136,9 @@ final class PillModel: ObservableObject {
     @Published var keys: Bool {
         didSet { AppSettings.shared.recordKeystrokeHUD = keys }
     }
+    @Published var keySound: Bool {
+        didSet { AppSettings.shared.recordKeystrokeSound = keySound }
+    }
     @Published var countdown: Bool {
         didSet { AppSettings.shared.recordCountdownEnabled = countdown }
     }
@@ -152,6 +155,7 @@ final class PillModel: ObservableObject {
         webcam = AppSettings.shared.recordWebcamBubble
         clicks = AppSettings.shared.recordClickHighlight
         keys = AppSettings.shared.recordKeystrokeHUD
+        keySound = AppSettings.shared.recordKeystrokeSound
         countdown = AppSettings.shared.recordCountdownEnabled
         format = AppSettings.shared.recordingFormat
         quality = AppSettings.shared.recordQuality
@@ -210,13 +214,23 @@ struct RecordingSourcePillView: View {
                                isOn: model.countdown) { model.countdown.toggle() }
                 }
 
-                HStack(spacing: 6) {
+                HStack(spacing: 4) {
                     toggleChip(symbol: "cursorarrow.click.2",
                                label: "Clicks",
                                isOn: model.clicks) { model.clicks.toggle() }
                     toggleChip(symbol: "keyboard",
                                label: "Keys",
                                isOn: model.keys) { model.keys.toggle() }
+                    toggleChip(symbol: model.keySound ? "speaker.wave.1.fill" : "speaker.slash",
+                               label: "Sound",
+                               isOn: model.keySound) {
+                        model.keySound.toggle()
+                        if model.keySound {
+                            KeystrokeSoundPlayer.shared.play(style: AppSettings.shared.recordKeystrokeSoundStyle)
+                        }
+                    }
+                    .opacity(model.keys ? 1.0 : 0.62)
+                    .help(model.keySound ? "Keystroke sound effect ON — click to mute" : "Keystroke sound effect OFF — click to enable")
 
                     Button {
                         model.format = (model.format == "gif") ? "mp4" : "gif"
@@ -227,7 +241,7 @@ struct RecordingSourcePillView: View {
                         }
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(.primary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(chipFill(isOn: model.format == "gif")))
                         .overlay(Capsule().strokeBorder(model.format == "gif" ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.12)))
@@ -258,7 +272,7 @@ struct RecordingSourcePillView: View {
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.primary)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 6)
                         .background(Capsule().fill(chipFill(isOn: false)))
                         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
@@ -317,8 +331,9 @@ struct RecordingSourcePillView: View {
             }
             .font(.system(size: 11, weight: .medium))
             .foregroundColor(isOn ? .primary : .secondary)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 7)
             .padding(.vertical, 6)
+            .fixedSize()
             .background(Capsule().fill(chipFill(isOn: isOn)))
             .overlay(
                 Capsule().strokeBorder(isOn ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.12))

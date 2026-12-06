@@ -335,10 +335,55 @@ struct SettingsView: View {
                     description: "Draw subtle ripple rings on clicks during screen recordings."
                 )
                 describedToggle(
-                    "Show Keystroke Pill",
+                    "Show Pressed Keyboard Buttons",
                     isOn: $settings.recordKeystrokeHUD,
-                    description: "Display keyboard shortcuts pressed during recordings on screen."
+                    description: "Display large, readable keycap buttons on screen when pressing keys during recordings."
                 )
+                describedPicker(
+                    "Keystroke Button Size",
+                    selection: $settings.recordKeystrokeSize,
+                    description: "Choose how large pressed keyboard buttons appear on screen and in recordings."
+                ) {
+                    ForEach(KeystrokeHUDSize.allCases) { sz in
+                        Text(sz.title).tag(sz)
+                    }
+                }
+                describedToggle(
+                    "Keystroke Sound Effect",
+                    isOn: $settings.recordKeystrokeSound,
+                    description: "Play a tactile sound effect on key presses while recording (included in MP4 when System Audio is on)."
+                )
+                .onChange(of: settings.recordKeystrokeSound) { _, enabled in
+                    if enabled {
+                        KeystrokeSoundPlayer.shared.play(style: settings.recordKeystrokeSoundStyle)
+                    }
+                }
+                if settings.recordKeystrokeSound {
+                    HStack(spacing: 8) {
+                        describedPicker(
+                            "Sound Style",
+                            selection: $settings.recordKeystrokeSoundStyle,
+                            description: "Switch between crisp tactile clicks or mute Keystroke Sound Effect above for silent mode."
+                        ) {
+                            ForEach(KeystrokeSoundStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                        .onChange(of: settings.recordKeystrokeSoundStyle) { _, newStyle in
+                            KeystrokeSoundPlayer.shared.play(style: newStyle)
+                        }
+
+                        Button {
+                            KeystrokeSoundPlayer.shared.play(style: settings.recordKeystrokeSoundStyle)
+                        } label: {
+                            Image(systemName: "speaker.wave.2")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Preview selected keystroke sound")
+                    }
+                }
                 describedToggle(
                     "3-2-1 Countdown Before Recording",
                     isOn: $settings.recordCountdownEnabled,

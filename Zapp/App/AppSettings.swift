@@ -187,6 +187,78 @@ enum FilenamePreset: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum KeystrokeHUDSize: String, CaseIterable, Codable, Identifiable {
+    case compact = "compact"
+    case standard = "standard"
+    case extraLarge = "extraLarge"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .compact: return "Compact"
+        case .standard: return "Large (Default)"
+        case .extraLarge: return "Extra Large"
+        }
+    }
+
+    var fontSize: CGFloat {
+        switch self {
+        case .compact: return 22
+        case .standard: return 28
+        case .extraLarge: return 36
+        }
+    }
+
+    var capHeight: CGFloat {
+        switch self {
+        case .compact: return 44
+        case .standard: return 56
+        case .extraLarge: return 68
+        }
+    }
+
+    var horizontalPadding: CGFloat {
+        switch self {
+        case .compact: return 13
+        case .standard: return 17
+        case .extraLarge: return 21
+        }
+    }
+
+    var capGap: CGFloat {
+        switch self {
+        case .compact: return 8
+        case .standard: return 10
+        case .extraLarge: return 12
+        }
+    }
+
+    var containerPadding: CGFloat {
+        switch self {
+        case .compact: return 10
+        case .standard: return 12
+        case .extraLarge: return 14
+        }
+    }
+}
+
+enum KeystrokeSoundStyle: String, CaseIterable, Codable, Identifiable {
+    case mechanical = "mechanical"
+    case softPop = "softPop"
+    case typewriter = "typewriter"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mechanical: return "Mechanical Click"
+        case .softPop: return "Soft Key"
+        case .typewriter: return "Crisp Tick"
+        }
+    }
+}
+
 enum FilenameSeparator: String, CaseIterable, Codable, Identifiable {
     case space = "space"
     case dash = "dash"
@@ -574,6 +646,24 @@ final class AppSettings: ObservableObject {
     @Published var recordKeystrokeHUD: Bool {
         didSet { defaults.set(recordKeystrokeHUD, forKey: "recordKeystrokeHUD") }
     }
+    @Published var recordKeystrokeSize: KeystrokeHUDSize {
+        didSet {
+            defaults.set(recordKeystrokeSize.rawValue, forKey: "recordKeystrokeSize")
+            NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
+        }
+    }
+    @Published var recordKeystrokeSound: Bool {
+        didSet {
+            defaults.set(recordKeystrokeSound, forKey: "recordKeystrokeSound")
+            NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
+        }
+    }
+    @Published var recordKeystrokeSoundStyle: KeystrokeSoundStyle {
+        didSet {
+            defaults.set(recordKeystrokeSoundStyle.rawValue, forKey: "recordKeystrokeSoundStyle")
+            NotificationCenter.default.post(name: .zappSettingsChanged, object: nil)
+        }
+    }
     @Published var recordWebcamBubble: Bool {
         didSet { defaults.set(recordWebcamBubble, forKey: "recordWebcamBubble") }
     }
@@ -685,6 +775,9 @@ final class AppSettings: ObservableObject {
         recordQuality = defaults.string(forKey: "recordQuality") ?? "best"
         recordClickHighlight = defaults.object(forKey: "recordClickHighlight") as? Bool ?? true
         recordKeystrokeHUD = defaults.object(forKey: "recordKeystrokeHUD") as? Bool ?? false
+        recordKeystrokeSize = KeystrokeHUDSize(rawValue: defaults.string(forKey: "recordKeystrokeSize") ?? "") ?? .standard
+        recordKeystrokeSound = defaults.object(forKey: "recordKeystrokeSound") as? Bool ?? true
+        recordKeystrokeSoundStyle = KeystrokeSoundStyle(rawValue: defaults.string(forKey: "recordKeystrokeSoundStyle") ?? "") ?? .mechanical
         recordWebcamBubble = defaults.object(forKey: "recordWebcamBubble") as? Bool ?? false
         webcamShape = WebcamShape(rawValue: defaults.string(forKey: "webcamShape") ?? "") ?? .squircle
         webcamBorderStyle = WebcamBorderStyle(rawValue: defaults.string(forKey: "webcamBorderStyle") ?? "") ?? .frosted

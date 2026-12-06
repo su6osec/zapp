@@ -443,6 +443,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput {
         NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
     }
 
+    func toggleKeystrokeSound() {
+        AppSettings.shared.recordKeystrokeSound.toggle()
+        NotificationCenter.default.post(name: .zappRecordingStateChanged, object: self)
+    }
+
     func setDrawTool(_ tool: RecordingDrawTool) {
         activeDrawTool = tool
         if tool != .none { isDrawDrawerOpen = true }
@@ -965,9 +970,14 @@ private final class RecordingAnnotationOverlayWindow: NSWindow {
     private func handleKeystroke(_ event: NSEvent) {
         guard showKeys else { return }
         guard !Self.isFocusedSecureTextInput() else { return }
-        guard let label = Self.formatKeystroke(event) else { return }
+        guard let tokens = Self.formatKeystrokeTokens(event), !tokens.isEmpty else { return }
+        let shouldPlaySound = AppSettings.shared.recordKeystrokeSound && !event.isARepeat
+        let soundStyle = AppSettings.shared.recordKeystrokeSoundStyle
         DispatchQueue.main.async { [weak self] in
-            self?.drawView.showKeystroke(label)
+            if shouldPlaySound {
+                KeystrokeSoundPlayer.shared.play(style: soundStyle)
+            }
+            self?.drawView.showKeystroke(tokens)
         }
     }
 
@@ -981,34 +991,51 @@ private final class RecordingAnnotationOverlayWindow: NSWindow {
         return (subrole as? String) == "AXSecureTextField"
     }
 
-    private static func formatKeystroke(_ event: NSEvent) -> String? {
+    private static func formatKeystrokeTokens(_ event: NSEvent) -> [String]? {
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        var prefix = ""
-        if mods.contains(.control) { prefix += "⌃ " }
-        if mods.contains(.option) { prefix += "⌥ " }
-        if mods.contains(.shift) { prefix += "⇧ " }
-        if mods.contains(.command) { prefix += "⌘ " }
+        var tokens: [String] = []
+        if mods.contains(.control) { tokens.append("⌃") }
+        if mods.contains(.option) { tokens.append("⌥") }
+        if mods.contains(.shift) { tokens.append("⇧") }
+        if mods.contains(.command) { tokens.append("⌘") }
 
         let keyName: String? = switch Int(event.keyCode) {
         case 36, 76: "↩"
         case 48: "⇥"
-        case 49: mods.isEmpty ? nil : "Space"
+        case 49: "Space"
         case 51: "⌫"
+        case 117: "⌦"
         case 53: "⎋"
+        case 115: "↖"
+        case 119: "↘"
+        case 116: "⇞"
+        case 121: "⇟"
         case 123: "←"
         case 124: "→"
         case 125: "↓"
         case 126: "↑"
-        default:
-            if let ch = event.charactersIgnoringModifiers?.uppercased(), !ch.isEmpty {
-                // Only show clean single characters or modifier combos cleanly
-                mods.isEmpty && ch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ch
-            } else {
-                nil
-            }
+        case 122: "F1"
+        case 120: "F2"
+        case 99: "F3"
+        case 118: "F4"
+        case 96: "F5"
+        case 97: "F6"
+        case 98: "F7"
+        case 100: "F8"
+        case 101: "F9"
+        case 109: "F10"
+        case 103: "F11"
+        case 111: "F12"
+        default: {
+            guard let ch = event.charactersIgnoringModifiers?.uppercased(), !ch.isEmpty else { return nil }
+            let clean = ch.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasControl = clean.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+            return (clean.isEmpty || hasControl) ? nil : clean
+        }()
         }
         guard let keyName else { return nil }
-        return prefix + keyName
+        tokens.append(keyName)
+        return tokens
     }
 
     func setTool(_ tool: RecordingDrawTool) {
@@ -1059,7 +1086,8 @@ private final class RecordingOverlayDrawView: NSView {
     private var laserStrokes: [LaserStroke] = []
     private var activeLaser: LaserStroke?
     private var clickRipples: [ClickRipple] = []
-    private var keystrokeText: String?
+    private var keystrokeTokens: [String] = []
+    private var keystrokeShownAt: TimeInterval = 0
     private var keystrokeUntil: TimeInterval = 0
     private var effectsTimer: Timer?
     private var startPt: CGPoint = .zero
@@ -1075,15 +1103,15 @@ private final class RecordingOverlayDrawView: NSView {
 
     private func ensureEffectsTimer() {
         guard effectsTimer == nil else { return }
-        effectsTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        effectsTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
             self.laserStrokes.removeAll { if let t = $0.releasedAt { return now - t > 1.15 }; return false }
             self.clickRipples.removeAll { now - $0.startedAt > 0.45 }
-            if self.keystrokeText != nil && now > self.keystrokeUntil {
-                self.keystrokeText = nil
+            if !self.keystrokeTokens.isEmpty && now > self.keystrokeUntil {
+                self.keystrokeTokens = []
             }
-            if self.laserStrokes.isEmpty && self.activeLaser == nil && self.clickRipples.isEmpty && self.keystrokeText == nil {
+            if self.laserStrokes.isEmpty && self.activeLaser == nil && self.clickRipples.isEmpty && self.keystrokeTokens.isEmpty {
                 self.stopEffectsTimer()
             }
             self.needsDisplay = true
@@ -1097,15 +1125,17 @@ private final class RecordingOverlayDrawView: NSView {
         needsDisplay = true
     }
 
-    func showKeystroke(_ text: String) {
-        keystrokeText = text
-        keystrokeUntil = ProcessInfo.processInfo.systemUptime + 1.25
+    func showKeystroke(_ tokens: [String]) {
+        let now = ProcessInfo.processInfo.systemUptime
+        keystrokeTokens = tokens
+        keystrokeShownAt = now
+        keystrokeUntil = now + 1.45
         ensureEffectsTimer()
         needsDisplay = true
     }
 
     func clearKeystroke() {
-        keystrokeText = nil
+        keystrokeTokens = []
         needsDisplay = true
     }
 
@@ -1293,27 +1323,20 @@ private final class RecordingOverlayDrawView: NSView {
             ctx.restoreGState()
         }
 
-        // Sleek floating keystroke HUD badge (bottom-left of recorded region)
-        if let text = keystrokeText, !text.isEmpty {
-            let fade = CGFloat(min(1.0, max(0.0, (keystrokeUntil - now) / 0.3)))
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedSystemFont(ofSize: 16, weight: .bold),
-                .foregroundColor: NSColor.white.withAlphaComponent(fade)
-            ]
-            let attr = NSAttributedString(string: text, attributes: attrs)
-            let sz = attr.size()
-            let pillRect = CGRect(x: 26, y: max(26, bounds.height - sz.height - 46), width: sz.width + 26, height: sz.height + 14)
-            ctx.saveGState()
-            let bgPath = CGPath(roundedRect: pillRect, cornerWidth: 10, cornerHeight: 10, transform: nil)
-            ctx.setFillColor(NSColor.black.withAlphaComponent(0.72 * fade).cgColor)
-            ctx.addPath(bgPath)
-            ctx.fillPath()
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.22 * fade).cgColor)
-            ctx.setLineWidth(1)
-            ctx.addPath(bgPath)
-            ctx.strokePath()
-            attr.draw(at: NSPoint(x: pillRect.minX + 13, y: pillRect.minY + 7))
-            ctx.restoreGState()
+        // Large beveled keycap HUD dock (bottom-center of recorded region)
+        if !keystrokeTokens.isEmpty {
+            let fade = CGFloat(min(1.0, max(0.0, (keystrokeUntil - now) / 0.30)))
+            let popProgress = CGFloat(min(1.0, max(0.0, (now - keystrokeShownAt) / 0.08)))
+            let popScale = 0.92 + 0.08 * (1.0 - pow(1.0 - popProgress, 2))
+            let sizeMetrics = AppSettings.shared.recordKeystrokeSize
+            KeystrokeHUDRenderer.drawKeycaps(
+                tokens: keystrokeTokens,
+                in: ctx,
+                bounds: bounds,
+                sizeMetrics: sizeMetrics,
+                fade: fade,
+                popScale: popScale
+            )
         }
     }
 }
@@ -1426,11 +1449,13 @@ private final class RecordingHUDViewModel: ObservableObject {
     @Published var isCamOn = false
     @Published var showClicks = true
     @Published var showKeys = false
+    @Published var showKeySound = true
     @Published var elapsedSeconds = 0
 
     var onLayoutChange: (() -> Void)?
     private weak var recorder: ScreenRecorder?
     private var observer: Any?
+    private var settingsObserver: Any?
 
     init(recorder: ScreenRecorder) {
         self.recorder = recorder
@@ -1442,17 +1467,31 @@ private final class RecordingHUDViewModel: ObservableObject {
         ) { [weak self] _ in
             self?.sync()
         }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: .zappSettingsChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.sync()
+        }
     }
 
     deinit {
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     func sync() {
         guard let r = recorder else { return }
-        let drawerChanged = (isDrawDrawerOpen != r.isDrawDrawerOpen) || (activeTool != r.activeDrawTool) || (hasDrawings != r.hasDrawings)
+        let keysSound = AppSettings.shared.recordKeystrokeSound
+        let layoutChanged = (isDrawDrawerOpen != r.isDrawDrawerOpen)
+            || (activeTool != r.activeDrawTool)
+            || (hasDrawings != r.hasDrawings)
+            || (showKeys != r.showKeystrokeHUD)
         isPaused = r.isPaused
         isMicMuted = r.isMicMuted
         hasMic = r.hasMicActive
@@ -1463,9 +1502,10 @@ private final class RecordingHUDViewModel: ObservableObject {
         nextStepNumber = r.nextStepNumber
         showClicks = r.showClickHighlight
         showKeys = r.showKeystrokeHUD
+        showKeySound = keysSound
         isCamOn = MainActor.assumeIsolated { WebcamBubbleController.shared.isVisible }
         elapsedSeconds = r.elapsedSeconds
-        if drawerChanged {
+        if layoutChanged {
             DispatchQueue.main.async { [weak self] in
                 self?.onLayoutChange?()
             }
@@ -1482,6 +1522,7 @@ private final class RecordingHUDViewModel: ObservableObject {
     func clearDrawings() { recorder?.clearDrawings() }
     func toggleClicks() { recorder?.toggleClickHighlight() }
     func toggleKeys() { recorder?.toggleKeystrokeHUD() }
+    func toggleKeySound() { recorder?.toggleKeystrokeSound() }
     func toggleWebcam() { recorder?.toggleWebcamBubble() }
     func stop() { recorder?.stopRecording() }
 }
@@ -1637,11 +1678,22 @@ private struct RecordingControlHUDContent: View {
 
                 hudIconButton(
                     symbol: "keyboard",
-                    help: vm.showKeys ? "Hide Keystroke Pill" : "Show Pressed Keys on Screen",
+                    help: vm.showKeys ? "Hide Keystroke Buttons" : "Show Pressed Keyboard Buttons",
                     tint: vm.showKeys ? .accentColor : .primary,
                     active: vm.showKeys
                 ) {
                     vm.toggleKeys()
+                }
+
+                if vm.showKeys {
+                    hudIconButton(
+                        symbol: vm.showKeySound ? "speaker.wave.1.fill" : "speaker.slash",
+                        help: vm.showKeySound ? "Mute Keystroke Sound Effect" : "Enable Keystroke Sound Effect",
+                        tint: vm.showKeySound ? .accentColor : .secondary,
+                        active: vm.showKeySound
+                    ) {
+                        vm.toggleKeySound()
+                    }
                 }
 
                 hudIconButton(
@@ -1765,4 +1817,267 @@ private final class RecordingControlHUDPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Keystroke HUD Renderer & Tactile Keycap Sound Synthesizer
+
+enum KeystrokeHUDRenderer {
+    static func drawKeycaps(
+        tokens: [String],
+        in ctx: CGContext,
+        bounds: CGRect,
+        sizeMetrics: KeystrokeHUDSize,
+        fade: CGFloat,
+        popScale: CGFloat
+    ) {
+        guard !tokens.isEmpty, fade > 0.005 else { return }
+        let baseFont = NSFont.systemFont(ofSize: sizeMetrics.fontSize, weight: .bold)
+        let capFont = baseFont.fontDescriptor.withDesign(.rounded).flatMap {
+            NSFont(descriptor: $0, size: sizeMetrics.fontSize)
+        } ?? baseFont
+        let modSet: Set<String> = ["⌘", "⇧", "⌥", "⌃"]
+
+        var capWidths: [CGFloat] = []
+        var attrsList: [NSAttributedString] = []
+        capWidths.reserveCapacity(tokens.count)
+        attrsList.reserveCapacity(tokens.count)
+
+        let capH = sizeMetrics.capHeight
+        for tok in tokens {
+            let isMod = modSet.contains(tok)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: capFont,
+                .foregroundColor: (isMod ? NSColor(srgbRed: 0.78, green: 0.89, blue: 1.0, alpha: fade) : NSColor.white.withAlphaComponent(fade))
+            ]
+            let attr = NSAttributedString(string: tok, attributes: attrs)
+            let sz = attr.size()
+            let w = max(capH, ceil(sz.width) + sizeMetrics.horizontalPadding * 2)
+            capWidths.append(w)
+            attrsList.append(attr)
+        }
+
+        let gap = sizeMetrics.capGap
+        let pad = sizeMetrics.containerPadding
+        let rowW = capWidths.reduce(0, +) + gap * CGFloat(max(0, tokens.count - 1))
+        let dockW = rowW + pad * 2
+        let dockH = capH + pad * 2
+
+        let fitScale = min(1.0, max(0.55, (bounds.width - 36) / max(1, dockW))) * popScale
+        let centerX = bounds.midX
+        let bottomMargin: CGFloat = min(84, max(28, bounds.height * 0.075))
+        let centerY = max(dockH / 2 + 18, bounds.height - bottomMargin - dockH / 2)
+
+        ctx.saveGState()
+        ctx.translateBy(x: centerX, y: centerY)
+        ctx.scaleBy(x: fitScale, y: fitScale)
+
+        let dockRect = CGRect(x: -dockW / 2, y: -dockH / 2, width: dockW, height: dockH)
+        let cornerR = sizeMetrics.capHeight * 0.30
+        let capCornerR = sizeMetrics.capHeight * 0.21
+        let dockPath = CGPath(roundedRect: dockRect, cornerWidth: cornerR, cornerHeight: cornerR, transform: nil)
+
+        // Subtle outer drop shadow + frosted obsidian container
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: 6), blur: 18, color: NSColor.black.withAlphaComponent(0.45 * fade).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 0.07, green: 0.08, blue: 0.11, alpha: 0.84 * fade).cgColor)
+        ctx.addPath(dockPath)
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.16 * fade).cgColor)
+        ctx.setLineWidth(1.0)
+        ctx.addPath(dockPath)
+        ctx.strokePath()
+
+        var curX = dockRect.minX + pad
+        let capY = dockRect.minY + pad
+        let lipH: CGFloat = 4.0
+        let cs = CGColorSpaceCreateDeviceRGB()
+
+        for i in tokens.indices {
+            let w = capWidths[i]
+            let tok = tokens[i]
+            let isMod = modSet.contains(tok)
+            let capRect = CGRect(x: curX, y: capY, width: w, height: capH)
+            let capPath = CGPath(roundedRect: capRect, cornerWidth: capCornerR, cornerHeight: capCornerR, transform: nil)
+
+            // Bottom bevel base (in flipped AppKit coords, bottom edge is maxY)
+            ctx.saveGState()
+            ctx.setFillColor((isMod ? NSColor(srgbRed: 0.08, green: 0.13, blue: 0.24, alpha: 0.96 * fade) : NSColor(srgbRed: 0.06, green: 0.07, blue: 0.09, alpha: 0.96 * fade)).cgColor)
+            ctx.addPath(capPath)
+            ctx.fillPath()
+            ctx.restoreGState()
+
+            // Upper keycap face gradient
+            let faceRect = CGRect(x: capRect.minX, y: capRect.minY, width: capRect.width, height: capRect.height - lipH)
+            let facePath = CGPath(roundedRect: faceRect, cornerWidth: max(6, capCornerR - 1), cornerHeight: max(6, capCornerR - 1), transform: nil)
+            let topColor: NSColor = isMod
+                ? NSColor(srgbRed: 0.18, green: 0.27, blue: 0.45, alpha: 0.96 * fade)
+                : NSColor(srgbRed: 0.25, green: 0.26, blue: 0.30, alpha: 0.96 * fade)
+            let botColor: NSColor = isMod
+                ? NSColor(srgbRed: 0.12, green: 0.19, blue: 0.33, alpha: 0.96 * fade)
+                : NSColor(srgbRed: 0.16, green: 0.17, blue: 0.20, alpha: 0.96 * fade)
+
+            if let grad = CGGradient(colorsSpace: cs, colors: [topColor.cgColor, botColor.cgColor] as CFArray, locations: [0, 1]) {
+                ctx.saveGState()
+                ctx.addPath(facePath)
+                ctx.clip()
+                ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: faceRect.minY), end: CGPoint(x: 0, y: faceRect.maxY), options: [])
+                ctx.restoreGState()
+            }
+
+            // Crisp outer keycap rim
+            ctx.saveGState()
+            ctx.setStrokeColor((isMod ? NSColor(srgbRed: 0.46, green: 0.68, blue: 1.0, alpha: 0.45 * fade) : NSColor.white.withAlphaComponent(0.24 * fade)).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(capPath)
+            ctx.strokePath()
+            ctx.restoreGState()
+
+            // Centered keycap glyph
+            let attr = attrsList[i]
+            let sz = attr.size()
+            let drawPt = NSPoint(
+                x: faceRect.minX + (faceRect.width - sz.width) / 2,
+                y: faceRect.minY + (faceRect.height - sz.height) / 2
+            )
+            attr.draw(at: drawPt)
+
+            curX += w + gap
+        }
+
+        ctx.restoreGState()
+    }
+}
+
+final class KeystrokeSoundPlayer {
+    static let shared = KeystrokeSoundPlayer()
+
+    private var pools: [KeystrokeSoundStyle: [AVAudioPlayer]] = [:]
+    private var poolIndices: [KeystrokeSoundStyle: Int] = [:]
+
+    private init() {}
+
+    func play(style: KeystrokeSoundStyle) {
+        let pool = getOrBuildPool(for: style)
+        guard !pool.isEmpty else { return }
+        let idx = (poolIndices[style] ?? 0) % pool.count
+        poolIndices[style] = idx + 1
+        let player = pool[idx]
+        player.stop()
+        player.currentTime = 0
+        player.enableRate = true
+        player.rate = Float.random(in: 0.96...1.04)
+        player.volume = 0.62
+        player.play()
+    }
+
+    static func wavData(for style: KeystrokeSoundStyle) -> Data {
+        let sampleRate = 48000
+        let durationSec: Double
+        switch style {
+        case .mechanical: durationSec = 0.036
+        case .softPop: durationSec = 0.028
+        case .typewriter: durationSec = 0.032
+        }
+        let sampleCount = Int(Double(sampleRate) * durationSec)
+        var pcm = [Int16](repeating: 0, count: sampleCount)
+
+        // Deterministic fast PRNG for natural tactile click micro-transient
+        var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func nextNoise() -> Double {
+            rng ^= rng >> 12
+            rng ^= rng << 25
+            rng ^= rng >> 27
+            let v = (rng &* 0x2545_F491_4F6C_DD1D) >> 32
+            return (Double(v) / Double(UInt32.max)) * 2.0 - 1.0
+        }
+
+        for i in 0..<sampleCount {
+            let t = Double(i) / Double(sampleRate)
+            let n = nextNoise()
+            let sample: Double
+
+            switch style {
+            case .mechanical:
+                // Sharp switch leaf snap + warm PBT keycap bottom-out thock
+                let clickEnv = exp(-t / 0.0014)
+                let bodyEnv = exp(-t / 0.0068)
+                let clickTone = sin(2.0 * .pi * (1850.0 - t * 22000.0) * t)
+                let bodyFreq = 275.0 - 150.0 * min(1.0, t / 0.022)
+                let bodyTone = sin(2.0 * .pi * bodyFreq * t)
+                sample = (0.48 * clickTone + 0.32 * n) * clickEnv + 0.55 * bodyTone * bodyEnv
+
+            case .softPop:
+                // Damped low-profile laptop/membrane key pop
+                let tapEnv = exp(-t / 0.0010)
+                let popEnv = exp(-t / 0.0056)
+                let popFreq = 205.0 - 115.0 * min(1.0, t / 0.018)
+                sample = (0.24 * n * tapEnv) + (0.62 * sin(2.0 * .pi * popFreq * t) * popEnv)
+
+            case .typewriter:
+                // Crisp metallic key-bar tick
+                let crispEnv = exp(-t / 0.0018)
+                let midEnv = exp(-t / 0.0045)
+                let hi = sin(2.0 * .pi * 3150.0 * t)
+                let mid = sin(2.0 * .pi * 1380.0 * t)
+                sample = (0.44 * hi + 0.25 * n) * crispEnv + 0.42 * mid * midEnv
+            }
+
+            // Soft 1.5ms tail fade so no end-of-buffer discontinuity occurs
+            let rem = Double(sampleCount - 1 - i) / Double(sampleRate)
+            let tailFade = min(1.0, rem / 0.0015)
+            let clamped = max(-0.92, min(0.92, sample * 0.65 * tailFade))
+            pcm[i] = Int16(clamped * Double(Int16.max))
+        }
+
+        return encodeMonoWAV(pcm: pcm, sampleRate: UInt32(sampleRate))
+    }
+
+    private func getOrBuildPool(for style: KeystrokeSoundStyle) -> [AVAudioPlayer] {
+        if let existing = pools[style] { return existing }
+        let data = Self.wavData(for: style)
+        var players: [AVAudioPlayer] = []
+        for _ in 0..<6 {
+            if let p = try? AVAudioPlayer(data: data) {
+                p.prepareToPlay()
+                players.append(p)
+            }
+        }
+        pools[style] = players
+        return players
+    }
+
+    private static func encodeMonoWAV(pcm: [Int16], sampleRate: UInt32) -> Data {
+        let dataBytes = UInt32(pcm.count * 2)
+        let riffChunkSize = 36 + dataBytes
+        var out = Data(capacity: Int(44 + dataBytes))
+
+        func appendU32(_ v: UInt32) {
+            var le = v.littleEndian
+            out.append(Data(bytes: &le, count: 4))
+        }
+        func appendU16(_ v: UInt16) {
+            var le = v.littleEndian
+            out.append(Data(bytes: &le, count: 2))
+        }
+
+        out.append("RIFF".data(using: .ascii)!)
+        appendU32(riffChunkSize)
+        out.append("WAVE".data(using: .ascii)!)
+        out.append("fmt ".data(using: .ascii)!)
+        appendU32(16)
+        appendU16(1) // PCM
+        appendU16(1) // Mono
+        appendU32(sampleRate)
+        appendU32(sampleRate * 2)
+        appendU16(2)
+        appendU16(16)
+        out.append("data".data(using: .ascii)!)
+        appendU32(dataBytes)
+        pcm.withUnsafeBufferPointer { buf in
+            out.append(UnsafeBufferPointer(start: UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: UInt8.self), count: Int(dataBytes)))
+        }
+        return out
+    }
 }
