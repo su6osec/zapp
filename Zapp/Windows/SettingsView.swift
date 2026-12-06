@@ -319,6 +319,26 @@ struct SettingsView: View {
                     Text("MP4 (60fps)").tag("mp4")
                     Text("Animated GIF").tag("gif")
                 }
+                describedPicker(
+                    "Video Quality",
+                    selection: $settings.recordQuality,
+                    description: "Resolution and bitrate preset used for MP4 screen recordings."
+                ) {
+                    Text("Auto").tag("auto")
+                    Text("1080p").tag("1080")
+                    Text("4K").tag("4k")
+                    Text("Best (Native)").tag("best")
+                }
+                describedToggle(
+                    "Highlight Mouse Clicks",
+                    isOn: $settings.recordClickHighlight,
+                    description: "Draw subtle ripple rings on clicks during screen recordings."
+                )
+                describedToggle(
+                    "Show Keystroke Pill",
+                    isOn: $settings.recordKeystrokeHUD,
+                    description: "Display keyboard shortcuts pressed during recordings on screen."
+                )
                 describedToggle(
                     "3-2-1 Countdown Before Recording",
                     isOn: $settings.recordCountdownEnabled,
@@ -414,6 +434,19 @@ struct SettingsView: View {
                     isOn: $settings.webcamMirrorVideo,
                     description: "Flip your camera horizontally like a natural mirror."
                 )
+                let cameras = WebcamBubbleController.availableVideoDevices()
+                if cameras.count > 1 {
+                    describedPicker(
+                        "Camera Input",
+                        selection: $settings.webcamDeviceID,
+                        description: "Select which camera is used for the Face Cam bubble."
+                    ) {
+                        Text("System Default").tag("")
+                        ForEach(cameras, id: \.uniqueID) { cam in
+                            Text(cam.localizedName).tag(cam.uniqueID)
+                        }
+                    }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Button("Preview Face Cam") {

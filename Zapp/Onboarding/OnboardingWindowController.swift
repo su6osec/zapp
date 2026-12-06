@@ -895,18 +895,7 @@ private struct OnboardingWizardView: View {
             }
 
             List {
-                ForEach([
-                    HotkeyAction.areaCapture,
-                    .fullscreenCapture,
-                    .windowCapture,
-                    .scrollingCapture,
-                    .instantOCR,
-                    .colorEyedropper,
-                    .loadClipboard,
-                    .clipboardHistory,
-                    .captureLibrary,
-                    .quickRecord
-                ], id: \.self) { action in
+                ForEach(HotkeyAction.allCases) { action in
                     HStack {
                         Text(action.title)
                             .font(.system(size: 12.5))

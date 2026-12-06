@@ -712,7 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func menuRecordWindow() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureRecordWindow() }
     @objc private func menuRecordFullscreen() { guard AppSettings.shared.isSetupComplete else { return }; CaptureEngine.shared.captureRecordFullscreen() }
     @objc private func menuTogglePauseRecording() { CaptureEngine.shared.activeRecorder?.togglePause() }
-    @objc private func menuStopRecording() { CaptureEngine.shared.captureQuickRecord() }
+    @objc private func menuStopRecording() { CaptureEngine.shared.activeRecorder?.stopRecording() }
     @objc private func menuSelectRecordDrawTool(_ sender: NSMenuItem) {
         let all = RecordingDrawTool.allCases
         guard sender.tag >= 0, sender.tag < all.count else { return }

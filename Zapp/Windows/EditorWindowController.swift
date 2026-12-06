@@ -1026,7 +1026,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, Canvas
     @objc private func ctxFontSizeChanged(_ sender: NSSlider) {
         let sz = CGFloat(sender.doubleValue)
         canvasView.fontSize = sz
-        canvasView.updateSelectedAnnotation { $0.fontSize = sz }
+        canvasView.updateSelectedAnnotation {
+            $0.fontSize = sz
+            if $0.kind == .text || $0.kind == .callout || $0.kind == .keycap {
+                $0.rect.size = CanvasView.fittedTextRectSize(text: $0.text, fontSize: sz, kind: $0.kind)
+            }
+        }
     }
 
     @objc private func ctxToggleTextPill() {
@@ -2066,7 +2071,13 @@ private struct ToolStylePopoverView: View {
                     .onChange(of: fillOpacity) { _, val in
                         canvasView.fillOpacity = CGFloat(val)
                         canvasView.updateSelectedAnnotation {
-                            $0.fillColor = CodableColor(nsColor: $0.strokeColor.nsColor.withAlphaComponent(CGFloat(val)))
+                            if $0.kind == .text || $0.kind == .callout {
+                                var pill = $0.fillColor.a > 0.05 ? $0.fillColor : CanvasView.contrastPillColor(for: $0.strokeColor.nsColor)
+                                pill.a = CGFloat(val)
+                                $0.fillColor = pill
+                            } else {
+                                $0.fillColor = CodableColor(nsColor: $0.strokeColor.nsColor.withAlphaComponent(CGFloat(val)))
+                            }
                         }
                     }
             }
@@ -2075,8 +2086,14 @@ private struct ToolStylePopoverView: View {
                 Text("Font Size").frame(width: 85, alignment: .leading)
                 Slider(value: $fontSize, in: 14...96, step: 1)
                     .onChange(of: fontSize) { _, val in
-                        canvasView.fontSize = CGFloat(val)
-                        canvasView.updateSelectedAnnotation { $0.fontSize = CGFloat(val) }
+                        let sz = CGFloat(val)
+                        canvasView.fontSize = sz
+                        canvasView.updateSelectedAnnotation {
+                            $0.fontSize = sz
+                            if $0.kind == .text || $0.kind == .callout || $0.kind == .keycap {
+                                $0.rect.size = CanvasView.fittedTextRectSize(text: $0.text, fontSize: sz, kind: $0.kind)
+                            }
+                        }
                     }
                 Text("\(Int(fontSize))px")
                     .font(.caption)

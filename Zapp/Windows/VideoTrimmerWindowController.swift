@@ -629,6 +629,9 @@ private struct VideoTrimmerView: View {
                 let videoTracks = try await asset.loadTracks(withMediaType: .video)
                 if let vt = videoTracks.first,
                    let compVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                    if let tx = try? await vt.load(.preferredTransform) {
+                        compVideo.preferredTransform = tx
+                    }
                     try compVideo.insertTimeRange(range, of: vt, at: .zero)
                     if abs(speed - 1.0) > 0.01 {
                         let scaled = CMTime(seconds: max(0.1, dur.seconds / speed), preferredTimescale: 600)

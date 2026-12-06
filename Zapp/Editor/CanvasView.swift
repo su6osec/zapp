@@ -2086,6 +2086,18 @@ final class CanvasView: NSView {
         activeTextEditor = tv
     }
 
+    static func fittedTextRectSize(text: String, fontSize: CGFloat, kind: AnnotationKind) -> CGSize {
+        let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize, weight: .semibold)]
+        let boundsRect = (text as NSString).boundingRect(
+            with: NSSize(width: 1200, height: 1200),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: attrs
+        )
+        let padW: CGFloat = kind == .callout ? 36 : 24
+        let padH: CGFloat = kind == .callout ? 26 : 16
+        return CGSize(width: max(80, ceil(boundsRect.width) + padW), height: max(44, ceil(boundsRect.height) + padH))
+    }
+
     func finishInlineTextEditing() {
         guard let tv = activeTextEditor, let id = editingTextAnnotationID else { return }
         let newText = tv.string
@@ -2096,15 +2108,11 @@ final class CanvasView: NSView {
             let prev = captureUndoState()
             let fallback = annotations[idx].kind == .keycap ? "⌘⇧C" : "Text"
             annotations[idx].text = newText.isEmpty ? fallback : newText
-            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: annotations[idx].fontSize, weight: .semibold)]
-            let boundsRect = (annotations[idx].text as NSString).boundingRect(
-                with: NSSize(width: 1200, height: 1200),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: attrs
+            annotations[idx].rect.size = Self.fittedTextRectSize(
+                text: annotations[idx].text,
+                fontSize: annotations[idx].fontSize,
+                kind: annotations[idx].kind
             )
-            let padW: CGFloat = annotations[idx].kind == .callout ? 36 : 24
-            let padH: CGFloat = annotations[idx].kind == .callout ? 26 : 16
-            annotations[idx].rect.size = CGSize(width: max(80, ceil(boundsRect.width) + padW), height: max(44, ceil(boundsRect.height) + padH))
             registerUndo(actionName: "Edit Text", previousState: prev)
             needsDisplay = true
             delegate?.canvasViewDidUpdateSelection(self, selectedAnnotation: annotations[idx], rasterSelection: rasterSelection)

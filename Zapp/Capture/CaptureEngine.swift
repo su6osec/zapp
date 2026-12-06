@@ -111,8 +111,9 @@ final class CaptureEngine {
 
     func captureQuickRecord() {
         if let activeRecorder {
-            activeRecorder.stopRecording()
-            self.activeRecorder = nil
+            if activeRecorder.isRecording {
+                activeRecorder.stopRecording()
+            }
             return
         }
         // Ask what to record instead of guessing: the pill offers Full Screen / Window / Area
@@ -238,7 +239,9 @@ final class CaptureEngine {
 
     func openFilePanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.png, .jpeg, .tiff, .heic, .gif]
+        var types: [UTType] = [.png, .jpeg, .tiff, .heic, .gif, .bmp]
+        if let webp = UTType("org.webmproject.webp") { types.append(webp) }
+        panel.allowedContentTypes = types
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             openFile(url: url)

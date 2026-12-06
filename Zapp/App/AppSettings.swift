@@ -489,7 +489,7 @@ final class AppSettings: ObservableObject {
 
     private init() {
         hasCompletedOnboarding = defaults.bool(forKey: "hasCompletedOnboarding")
-        launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        launchAtLogin = false
         showMenuBarIcon = defaults.object(forKey: "showMenuBarIcon") as? Bool ?? true
         showDockIconWhenActive = defaults.object(forKey: "showDockIconWhenActive") as? Bool ?? true
         menuBarClickMode = MenuBarClickMode(rawValue: defaults.string(forKey: "menuBarClickMode") ?? "") ?? .openMenu
@@ -563,6 +563,15 @@ final class AppSettings: ObservableObject {
                 lastAreaRect = r
             }
         }
+
+        // Sync Launch at Login with both SMAppService and User LaunchAgent (self-healing if previously enabled).
+        let storedLoginPref = defaults.object(forKey: "launchAtLogin") as? Bool
+        if storedLoginPref == true {
+            updateLoginItem(enabled: true)
+            launchAtLogin = isLaunchAtLoginActive() || true
+        } else {
+            launchAtLogin = isLaunchAtLoginActive()
+        }
     }
 
     func binding(for action: HotkeyAction) -> HotkeyBinding {
@@ -573,20 +582,74 @@ final class AppSettings: ObservableObject {
         hotkeyBindings[action] = binding
     }
 
-    private func updateLoginItem(enabled: Bool) {
-        do {
-            if enabled {
-                if SMAppService.mainApp.status != .enabled {
-                    try SMAppService.mainApp.register()
-                }
-            } else {
-                if SMAppService.mainApp.status == .enabled {
-                    try SMAppService.mainApp.unregister()
-                }
+    private var launchAgentPlistURL: URL {
+        let lib = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library", isDirectory: true)
+        return lib
+            .appendingPathComponent("LaunchAgents", isDirectory: true)
+            .appendingPathComponent("com.opensource.zapp.plist")
+    }
+
+    func isLaunchAtLoginActive() -> Bool {
+        SMAppService.mainApp.status == .enabled || FileManager.default.fileExists(atPath: launchAgentPlistURL.path)
+    }
+
+    private func preferredLaunchAppPath() -> String {
+        let currentPath = Bundle.main.bundleURL.standardizedFileURL.path
+        let appsCopy = "/Applications/Zapp.app"
+        if currentPath.hasPrefix("/Volumes/") || currentPath.contains("/DerivedData/") {
+            if FileManager.default.fileExists(atPath: appsCopy) {
+                return appsCopy
             }
-        } catch {
-            // Ignored when running unsigned outside /Applications; user can toggle again once installed
         }
+        if currentPath.hasSuffix(".app") {
+            return currentPath
+        }
+        return appsCopy
+    }
+
+    private func updateLoginItem(enabled: Bool) {
+        if enabled {
+            try? SMAppService.mainApp.register()
+            if SMAppService.mainApp.status != .enabled {
+                installLaunchAgentPlist(appPath: preferredLaunchAppPath())
+            } else {
+                removeLaunchAgentPlist()
+            }
+        } else {
+            if SMAppService.mainApp.status == .enabled {
+                try? SMAppService.mainApp.unregister()
+            }
+            removeLaunchAgentPlist()
+        }
+    }
+
+    private func installLaunchAgentPlist(appPath: String) {
+        let plistURL = launchAgentPlistURL
+        let dir = plistURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let payload: [String: Any] = [
+            "Label": "com.opensource.zapp",
+            "ProgramArguments": ["/usr/bin/open", "-g", appPath],
+            "RunAtLoad": true,
+            "LimitLoadToSessionType": "Aqua"
+        ]
+        if let data = try? PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0) {
+            try? data.write(to: plistURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: plistURL.path)
+        }
+    }
+
+    private func removeLaunchAgentPlist() {
+        let plistURL = launchAgentPlistURL
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        proc.arguments = ["bootout", "gui/\(getuid())/com.opensource.zapp"]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        try? proc.run()
+        proc.waitUntilExit()
+        try? FileManager.default.removeItem(at: plistURL)
     }
 
     // MARK: - Save Folder Security-Scoped Bookmark
