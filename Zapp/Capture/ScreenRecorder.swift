@@ -973,9 +973,12 @@ private final class RecordingAnnotationOverlayWindow: NSWindow {
         guard let tokens = Self.formatKeystrokeTokens(event), !tokens.isEmpty else { return }
         let shouldPlaySound = AppSettings.shared.recordKeystrokeSound && !event.isARepeat
         let soundStyle = AppSettings.shared.recordKeystrokeSoundStyle
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let specialKeyCodes: Set<Int> = [36, 48, 49, 51, 53, 76, 117]
+        let isSpecialKey = !mods.subtracting([.shift]).isEmpty || specialKeyCodes.contains(Int(event.keyCode))
         DispatchQueue.main.async { [weak self] in
             if shouldPlaySound {
-                KeystrokeSoundPlayer.shared.play(style: soundStyle)
+                KeystrokeSoundPlayer.shared.play(style: soundStyle, isSpecialKey: isSpecialKey)
             }
             self?.drawView.showKeystroke(tokens)
         }
@@ -1953,131 +1956,84 @@ enum KeystrokeHUDRenderer {
 final class KeystrokeSoundPlayer {
     static let shared = KeystrokeSoundPlayer()
 
-    private var pools: [KeystrokeSoundStyle: [AVAudioPlayer]] = [:]
-    private var poolIndices: [KeystrokeSoundStyle: Int] = [:]
+    private struct BankKey: Hashable {
+        let style: KeystrokeSoundStyle
+        let special: Bool
+    }
+
+    // Multiple pre-prepared polyphonic players per sample variation so fast typing overlaps cleanly
+    private var pools: [BankKey: [[AVAudioPlayer]]] = [:]
+    private var variationIndices: [BankKey: Int] = [:]
+    private var slotIndices: [String: Int] = [:]
 
     private init() {}
 
-    func play(style: KeystrokeSoundStyle) {
-        let pool = getOrBuildPool(for: style)
-        guard !pool.isEmpty else { return }
-        let idx = (poolIndices[style] ?? 0) % pool.count
-        poolIndices[style] = idx + 1
-        let player = pool[idx]
+    func play(style: KeystrokeSoundStyle, isSpecialKey: Bool = false) {
+        let key = BankKey(style: style, special: isSpecialKey)
+        let variations = getOrBuildVariations(for: key)
+        guard !variations.isEmpty else { return }
+
+        let vIdx = (variationIndices[key] ?? 0) % variations.count
+        variationIndices[key] = vIdx + 1
+
+        let slots = variations[vIdx]
+        guard !slots.isEmpty else { return }
+        let slotKey = "\(style.rawValue)_\(isSpecialKey)_\(vIdx)"
+        let sIdx = (slotIndices[slotKey] ?? 0) % slots.count
+        slotIndices[slotKey] = sIdx + 1
+
+        let player = slots[sIdx]
         player.stop()
         player.currentTime = 0
         player.enableRate = true
-        player.rate = Float.random(in: 0.96...1.04)
-        player.volume = 0.62
+        player.rate = Float.random(in: 0.97...1.03)
+        player.volume = isSpecialKey ? 0.92 : 0.84
         player.play()
     }
 
-    static func wavData(for style: KeystrokeSoundStyle) -> Data {
-        let sampleRate = 48000
-        let durationSec: Double
-        switch style {
-        case .mechanical: durationSec = 0.036
-        case .softPop: durationSec = 0.028
-        case .typewriter: durationSec = 0.032
+    static func resourceNames(for style: KeystrokeSoundStyle, special: Bool) -> [String] {
+        switch (style, special) {
+        case (.iphone, false):
+            return ["iphone_key_1", "iphone_key_2", "iphone_key_3"]
+        case (.iphone, true):
+            return ["iphone_mod_1", "iphone_mod_2"]
+        case (.mechanicalThock, false):
+            return ["mech_key_1", "mech_key_2", "mech_key_3"]
+        case (.mechanicalThock, true):
+            return ["mech_mod_1"]
         }
-        let sampleCount = Int(Double(sampleRate) * durationSec)
-        var pcm = [Int16](repeating: 0, count: sampleCount)
-
-        // Deterministic fast PRNG for natural tactile click micro-transient
-        var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
-        func nextNoise() -> Double {
-            rng ^= rng >> 12
-            rng ^= rng << 25
-            rng ^= rng >> 27
-            let v = (rng &* 0x2545_F491_4F6C_DD1D) >> 32
-            return (Double(v) / Double(UInt32.max)) * 2.0 - 1.0
-        }
-
-        for i in 0..<sampleCount {
-            let t = Double(i) / Double(sampleRate)
-            let n = nextNoise()
-            let sample: Double
-
-            switch style {
-            case .mechanical:
-                // Sharp switch leaf snap + warm PBT keycap bottom-out thock
-                let clickEnv = exp(-t / 0.0014)
-                let bodyEnv = exp(-t / 0.0068)
-                let clickTone = sin(2.0 * .pi * (1850.0 - t * 22000.0) * t)
-                let bodyFreq = 275.0 - 150.0 * min(1.0, t / 0.022)
-                let bodyTone = sin(2.0 * .pi * bodyFreq * t)
-                sample = (0.48 * clickTone + 0.32 * n) * clickEnv + 0.55 * bodyTone * bodyEnv
-
-            case .softPop:
-                // Damped low-profile laptop/membrane key pop
-                let tapEnv = exp(-t / 0.0010)
-                let popEnv = exp(-t / 0.0056)
-                let popFreq = 205.0 - 115.0 * min(1.0, t / 0.018)
-                sample = (0.24 * n * tapEnv) + (0.62 * sin(2.0 * .pi * popFreq * t) * popEnv)
-
-            case .typewriter:
-                // Crisp metallic key-bar tick
-                let crispEnv = exp(-t / 0.0018)
-                let midEnv = exp(-t / 0.0045)
-                let hi = sin(2.0 * .pi * 3150.0 * t)
-                let mid = sin(2.0 * .pi * 1380.0 * t)
-                sample = (0.44 * hi + 0.25 * n) * crispEnv + 0.42 * mid * midEnv
-            }
-
-            // Soft 1.5ms tail fade so no end-of-buffer discontinuity occurs
-            let rem = Double(sampleCount - 1 - i) / Double(sampleRate)
-            let tailFade = min(1.0, rem / 0.0015)
-            let clamped = max(-0.92, min(0.92, sample * 0.65 * tailFade))
-            pcm[i] = Int16(clamped * Double(Int16.max))
-        }
-
-        return encodeMonoWAV(pcm: pcm, sampleRate: UInt32(sampleRate))
     }
 
-    private func getOrBuildPool(for style: KeystrokeSoundStyle) -> [AVAudioPlayer] {
-        if let existing = pools[style] { return existing }
-        let data = Self.wavData(for: style)
-        var players: [AVAudioPlayer] = []
-        for _ in 0..<6 {
-            if let p = try? AVAudioPlayer(data: data) {
-                p.prepareToPlay()
-                players.append(p)
-            }
+    static func resolveSoundURL(named name: String) -> URL? {
+        if let bundled = Bundle.main.url(forResource: name, withExtension: "wav") {
+            return bundled
         }
-        pools[style] = players
-        return players
+        if let sub = Bundle.main.url(forResource: name, withExtension: "wav", subdirectory: "Sounds") {
+            return sub
+        }
+        let devURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("Zapp/Resources/Sounds/\(name).wav")
+        return FileManager.default.fileExists(atPath: devURL.path) ? devURL : nil
     }
 
-    private static func encodeMonoWAV(pcm: [Int16], sampleRate: UInt32) -> Data {
-        let dataBytes = UInt32(pcm.count * 2)
-        let riffChunkSize = 36 + dataBytes
-        var out = Data(capacity: Int(44 + dataBytes))
-
-        func appendU32(_ v: UInt32) {
-            var le = v.littleEndian
-            out.append(Data(bytes: &le, count: 4))
+    private func getOrBuildVariations(for key: BankKey) -> [[AVAudioPlayer]] {
+        if let existing = pools[key] { return existing }
+        let names = Self.resourceNames(for: key.style, special: key.special)
+        var built: [[AVAudioPlayer]] = []
+        for name in names {
+            guard let url = Self.resolveSoundURL(named: name) else { continue }
+            var slots: [AVAudioPlayer] = []
+            for _ in 0..<5 {
+                if let player = try? AVAudioPlayer(contentsOf: url) {
+                    player.prepareToPlay()
+                    slots.append(player)
+                }
+            }
+            if !slots.isEmpty {
+                built.append(slots)
+            }
         }
-        func appendU16(_ v: UInt16) {
-            var le = v.littleEndian
-            out.append(Data(bytes: &le, count: 2))
-        }
-
-        out.append("RIFF".data(using: .ascii)!)
-        appendU32(riffChunkSize)
-        out.append("WAVE".data(using: .ascii)!)
-        out.append("fmt ".data(using: .ascii)!)
-        appendU32(16)
-        appendU16(1) // PCM
-        appendU16(1) // Mono
-        appendU32(sampleRate)
-        appendU32(sampleRate * 2)
-        appendU16(2)
-        appendU16(16)
-        out.append("data".data(using: .ascii)!)
-        appendU32(dataBytes)
-        pcm.withUnsafeBufferPointer { buf in
-            out.append(UnsafeBufferPointer(start: UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: UInt8.self), count: Int(dataBytes)))
-        }
-        return out
+        pools[key] = built
+        return built
     }
 }

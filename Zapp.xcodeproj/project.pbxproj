@@ -37,6 +37,15 @@
 		A11111111111111111111104 /* ClipboardHistoryManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111104 /* ClipboardHistoryManager.swift */; };
 		A11111111111111111111105 /* AboutUpdateWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B11111111111111111111105 /* AboutUpdateWindowController.swift */; };
 		99812033B8BD7CDC0C7E876A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CC3340C45202B29152467289 /* Assets.xcassets */; };
+		C11111111111111111111101 /* iphone_key_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111101 /* iphone_key_1.wav */; };
+		C11111111111111111111102 /* iphone_key_2.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111102 /* iphone_key_2.wav */; };
+		C11111111111111111111103 /* iphone_key_3.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111103 /* iphone_key_3.wav */; };
+		C11111111111111111111104 /* iphone_mod_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111104 /* iphone_mod_1.wav */; };
+		C11111111111111111111105 /* iphone_mod_2.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111105 /* iphone_mod_2.wav */; };
+		C11111111111111111111106 /* mech_key_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111106 /* mech_key_1.wav */; };
+		C11111111111111111111107 /* mech_key_2.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111107 /* mech_key_2.wav */; };
+		C11111111111111111111108 /* mech_key_3.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111108 /* mech_key_3.wav */; };
+		C11111111111111111111109 /* mech_mod_1.wav in Resources */ = {isa = PBXBuildFile; fileRef = D11111111111111111111109 /* mech_mod_1.wav */; };
 		D9B729E5BD6C3BBF5472C441 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7C59D0308EBB178517D6C9ED /* Cocoa.framework */; };
 		AD48293AE949B6B6DFCC7D4B /* ScreenCaptureKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 59F9378E8DADD6CB98646113 /* ScreenCaptureKit.framework */; };
 		5EE8AF2DDBC5A79DD042D53F /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AD6CBD24C7158E374A454127 /* AVFoundation.framework */; };
@@ -86,6 +95,15 @@
 		CC3340C45202B29152467289 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "Zapp/Resources/Assets.xcassets"; sourceTree = "<group>"; };
 		0096DDB5D5C93DB7732319BF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "Zapp/Resources/Info.plist"; sourceTree = "<group>"; };
 		C7AC165BCEF8CDE71B9FF7C0 /* Zapp.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = "Zapp.entitlements"; path = "Zapp/Resources/Zapp.entitlements"; sourceTree = "<group>"; };
+		D11111111111111111111101 /* iphone_key_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "iphone_key_1.wav"; path = "Zapp/Resources/Sounds/iphone_key_1.wav"; sourceTree = "<group>"; };
+		D11111111111111111111102 /* iphone_key_2.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "iphone_key_2.wav"; path = "Zapp/Resources/Sounds/iphone_key_2.wav"; sourceTree = "<group>"; };
+		D11111111111111111111103 /* iphone_key_3.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "iphone_key_3.wav"; path = "Zapp/Resources/Sounds/iphone_key_3.wav"; sourceTree = "<group>"; };
+		D11111111111111111111104 /* iphone_mod_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "iphone_mod_1.wav"; path = "Zapp/Resources/Sounds/iphone_mod_1.wav"; sourceTree = "<group>"; };
+		D11111111111111111111105 /* iphone_mod_2.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "iphone_mod_2.wav"; path = "Zapp/Resources/Sounds/iphone_mod_2.wav"; sourceTree = "<group>"; };
+		D11111111111111111111106 /* mech_key_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "mech_key_1.wav"; path = "Zapp/Resources/Sounds/mech_key_1.wav"; sourceTree = "<group>"; };
+		D11111111111111111111107 /* mech_key_2.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "mech_key_2.wav"; path = "Zapp/Resources/Sounds/mech_key_2.wav"; sourceTree = "<group>"; };
+		D11111111111111111111108 /* mech_key_3.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "mech_key_3.wav"; path = "Zapp/Resources/Sounds/mech_key_3.wav"; sourceTree = "<group>"; };
+		D11111111111111111111109 /* mech_mod_1.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = "mech_mod_1.wav"; path = "Zapp/Resources/Sounds/mech_mod_1.wav"; sourceTree = "<group>"; };
 		F2BC94FF236470916B9C69A8 /* Zapp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Zapp.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C59D0308EBB178517D6C9ED /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "Cocoa.framework"; path = "System/Library/Frameworks/Cocoa.framework"; sourceTree = SDKROOT; };
 		59F9378E8DADD6CB98646113 /* ScreenCaptureKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = "ScreenCaptureKit.framework"; path = "System/Library/Frameworks/ScreenCaptureKit.framework"; sourceTree = SDKROOT; };
@@ -244,6 +262,15 @@
 				CC3340C45202B29152467289 /* Assets.xcassets */,
 				0096DDB5D5C93DB7732319BF /* Info.plist */,
 				C7AC165BCEF8CDE71B9FF7C0 /* Zapp.entitlements */,
+				D11111111111111111111101 /* iphone_key_1.wav */,
+				D11111111111111111111102 /* iphone_key_2.wav */,
+				D11111111111111111111103 /* iphone_key_3.wav */,
+				D11111111111111111111104 /* iphone_mod_1.wav */,
+				D11111111111111111111105 /* iphone_mod_2.wav */,
+				D11111111111111111111106 /* mech_key_1.wav */,
+				D11111111111111111111107 /* mech_key_2.wav */,
+				D11111111111111111111108 /* mech_key_3.wav */,
+				D11111111111111111111109 /* mech_mod_1.wav */,
 			);
 			name = Resources;
 			sourceTree = "<group>";
@@ -336,6 +363,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				99812033B8BD7CDC0C7E876A /* Assets.xcassets in Resources */,
+				C11111111111111111111101 /* iphone_key_1.wav in Resources */,
+				C11111111111111111111102 /* iphone_key_2.wav in Resources */,
+				C11111111111111111111103 /* iphone_key_3.wav in Resources */,
+				C11111111111111111111104 /* iphone_mod_1.wav in Resources */,
+				C11111111111111111111105 /* iphone_mod_2.wav in Resources */,
+				C11111111111111111111106 /* mech_key_1.wav in Resources */,
+				C11111111111111111111107 /* mech_key_2.wav in Resources */,
+				C11111111111111111111108 /* mech_key_3.wav in Resources */,
+				C11111111111111111111109 /* mech_mod_1.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

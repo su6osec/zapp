@@ -244,17 +244,15 @@ enum KeystrokeHUDSize: String, CaseIterable, Codable, Identifiable {
 }
 
 enum KeystrokeSoundStyle: String, CaseIterable, Codable, Identifiable {
-    case mechanical = "mechanical"
-    case softPop = "softPop"
-    case typewriter = "typewriter"
+    case iphone = "iphone"
+    case mechanicalThock = "mechanicalThock"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .mechanical: return "Mechanical Click"
-        case .softPop: return "Soft Key"
-        case .typewriter: return "Crisp Tick"
+        case .iphone: return "iPhone Keyboard"
+        case .mechanicalThock: return "Mechanical Thock"
         }
     }
 }
@@ -777,7 +775,7 @@ final class AppSettings: ObservableObject {
         recordKeystrokeHUD = defaults.object(forKey: "recordKeystrokeHUD") as? Bool ?? false
         recordKeystrokeSize = KeystrokeHUDSize(rawValue: defaults.string(forKey: "recordKeystrokeSize") ?? "") ?? .standard
         recordKeystrokeSound = defaults.object(forKey: "recordKeystrokeSound") as? Bool ?? true
-        recordKeystrokeSoundStyle = KeystrokeSoundStyle(rawValue: defaults.string(forKey: "recordKeystrokeSoundStyle") ?? "") ?? .mechanical
+        recordKeystrokeSoundStyle = KeystrokeSoundStyle(rawValue: defaults.string(forKey: "recordKeystrokeSoundStyle") ?? "") ?? .iphone
         recordWebcamBubble = defaults.object(forKey: "recordWebcamBubble") as? Bool ?? false
         webcamShape = WebcamShape(rawValue: defaults.string(forKey: "webcamShape") ?? "") ?? .squircle
         webcamBorderStyle = WebcamBorderStyle(rawValue: defaults.string(forKey: "webcamBorderStyle") ?? "") ?? .frosted
