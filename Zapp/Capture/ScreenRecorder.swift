@@ -1440,7 +1440,7 @@ private final class RecordingCountdownOverlay: NSWindow {
 
 // MARK: - Floating Recording Control HUD (Excluded from Video)
 
-private final class RecordingHUDViewModel: ObservableObject {
+final class RecordingHUDViewModel: ObservableObject {
     @Published var isPaused = false
     @Published var isMicMuted = false
     @Published var hasMic = false
@@ -1454,11 +1454,17 @@ private final class RecordingHUDViewModel: ObservableObject {
     @Published var showKeys = false
     @Published var showKeySound = true
     @Published var elapsedSeconds = 0
+    @Published var isExpanded = true
+    @Published var isHovered = false
 
+    var isDragging = false
+    var autoCollapseDelay: TimeInterval = 3.0
     var onLayoutChange: (() -> Void)?
+
     private weak var recorder: ScreenRecorder?
     private var observer: Any?
     private var settingsObserver: Any?
+    private var collapseWorkItem: DispatchWorkItem?
 
     init(recorder: ScreenRecorder) {
         self.recorder = recorder
@@ -1477,9 +1483,12 @@ private final class RecordingHUDViewModel: ObservableObject {
         ) { [weak self] _ in
             self?.sync()
         }
+        // Automatically contract to compact Zapp Thunder indicator 3 seconds after recording starts
+        scheduleAutoCollapse(after: autoCollapseDelay)
     }
 
     deinit {
+        collapseWorkItem?.cancel()
         if let observer {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -1491,6 +1500,7 @@ private final class RecordingHUDViewModel: ObservableObject {
     func sync() {
         guard let r = recorder else { return }
         let keysSound = AppSettings.shared.recordKeystrokeSound
+        let wasDrawOpen = isDrawDrawerOpen
         let layoutChanged = (isDrawDrawerOpen != r.isDrawDrawerOpen)
             || (activeTool != r.activeDrawTool)
             || (hasDrawings != r.hasDrawings)
@@ -1508,11 +1518,72 @@ private final class RecordingHUDViewModel: ObservableObject {
         showKeySound = keysSound
         isCamOn = MainActor.assumeIsolated { WebcamBubbleController.shared.isVisible }
         elapsedSeconds = r.elapsedSeconds
+
+        if isDrawDrawerOpen {
+            cancelAutoCollapse()
+            if !isExpanded {
+                isExpanded = true
+            }
+        } else if wasDrawOpen && !isHovered && !isDragging && isExpanded {
+            scheduleAutoCollapse(after: autoCollapseDelay)
+        }
+
         if layoutChanged {
             DispatchQueue.main.async { [weak self] in
                 self?.onLayoutChange?()
             }
         }
+    }
+
+    func setHovered(_ hovered: Bool) {
+        guard isHovered != hovered else { return }
+        isHovered = hovered
+        if hovered {
+            cancelAutoCollapse()
+        } else if isExpanded && !isDragging && !isDrawDrawerOpen {
+            scheduleAutoCollapse(after: autoCollapseDelay)
+        }
+    }
+
+    func expandFromUserAction() {
+        cancelAutoCollapse()
+        if !isExpanded {
+            isExpanded = true
+            DispatchQueue.main.async { [weak self] in
+                self?.onLayoutChange?()
+            }
+        }
+        if !isHovered && !isDragging && !isDrawDrawerOpen {
+            scheduleAutoCollapse(after: autoCollapseDelay)
+        }
+    }
+
+    func collapseNow() {
+        cancelAutoCollapse()
+        guard !isDrawDrawerOpen, isExpanded else { return }
+        isExpanded = false
+        DispatchQueue.main.async { [weak self] in
+            self?.onLayoutChange?()
+        }
+    }
+
+    func scheduleAutoCollapse(after delay: TimeInterval = 3.0) {
+        collapseWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.isExpanded, !self.isHovered, !self.isDragging, !self.isDrawDrawerOpen else { return }
+            self.isExpanded = false
+            DispatchQueue.main.async { [weak self] in
+                self?.onLayoutChange?()
+            }
+        }
+        collapseWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    func cancelAutoCollapse() {
+        collapseWorkItem?.cancel()
+        collapseWorkItem = nil
     }
 
     func togglePause() { recorder?.togglePause() }
@@ -1530,7 +1601,7 @@ private final class RecordingHUDViewModel: ObservableObject {
     func stop() { recorder?.stopRecording() }
 }
 
-private struct RecordingControlHUDContent: View {
+struct RecordingControlHUDContent: View {
     @ObservedObject var vm: RecordingHUDViewModel
 
     private let palette: [(name: String, color: NSColor)] = [
@@ -1548,6 +1619,77 @@ private struct RecordingControlHUDContent: View {
     }
 
     var body: some View {
+        Group {
+            if !vm.isExpanded {
+                collapsedThunderBadge
+            } else {
+                expandedControlBar
+            }
+        }
+        .padding(4)
+    }
+
+    private var collapsedThunderBadge: some View {
+        ZStack(alignment: .topTrailing) {
+            ZStack {
+                Circle()
+                    .fill(.ultraThickMaterial)
+                    .frame(width: 48, height: 48)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                vm.isPaused
+                                    ? Color.orange.opacity(0.65)
+                                    : Color.red.opacity(0.60),
+                                lineWidth: 1.5
+                            )
+                    )
+
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: vm.isPaused
+                                ? [Color.orange.opacity(0.95), Color.yellow.opacity(0.85)]
+                                : [Color.white, Color(nsColor: .systemYellow).opacity(0.92)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .shadow(color: (vm.isPaused ? Color.orange : Color.red).opacity(0.35), radius: 4, y: 1)
+            }
+
+            // Live status indicator on Thunder corner: Red dot while recording, Orange Pause badge when paused
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(0.85))
+                    .frame(width: 18, height: 18)
+
+                if vm.isPaused {
+                    Circle()
+                        .fill(Color.orange)
+                        .frame(width: 14, height: 14)
+                    Image(systemName: "pause.fill")
+                        .font(.system(size: 7.5, weight: .black))
+                        .foregroundColor(.white)
+                } else {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 12, height: 12)
+                }
+            }
+            .offset(x: 2, y: -2)
+        }
+        .frame(width: 52, height: 52)
+        .scaleEffect(vm.isHovered ? 1.05 : 1.0)
+        .animation(.easeOut(duration: 0.14), value: vm.isHovered)
+        .contentShape(Circle())
+        .help(vm.isPaused
+            ? "Recording Paused — Click to expand controls, drag to move anywhere"
+            : "Recording Active — Click to expand controls, drag to move anywhere")
+    }
+
+    private var expandedControlBar: some View {
         VStack(spacing: 6) {
             // Optional Expanded Screen Annotation Bar (shapes, steps 1-2-3, highlighter, focus, colors, undo)
             if vm.isDrawDrawerOpen {
@@ -1628,16 +1770,26 @@ private struct RecordingControlHUDContent: View {
 
             // Main Compact Recording Bar
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(vm.isPaused ? Color.orange : Color.red)
-                        .frame(width: 9, height: 9)
-                    Text(timeText)
-                        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.primary)
-                        .frame(minWidth: 42, alignment: .leading)
+                Button {
+                    vm.collapseNow()
+                } label: {
+                    HStack(spacing: 5) {
+                        ZStack {
+                            Circle()
+                                .fill(vm.isPaused ? Color.orange.opacity(0.20) : Color.red.opacity(0.18))
+                                .frame(width: 22, height: 22)
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(vm.isPaused ? .orange : .red)
+                        }
+                        Text(timeText)
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.primary)
+                            .frame(minWidth: 42, alignment: .leading)
+                    }
                 }
-                .padding(.leading, 4)
+                .buttonStyle(.plain)
+                .help("Drag pill anywhere, or click to contract to Zapp icon")
 
                 Divider().frame(height: 16)
 
@@ -1723,7 +1875,7 @@ private struct RecordingControlHUDContent: View {
                 .buttonStyle(.plain)
                 .help("Stop Recording (⌘⇧R)")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(
                 Capsule()
@@ -1734,7 +1886,6 @@ private struct RecordingControlHUDContent: View {
                     )
             )
         }
-        .padding(4)
     }
 
     private func hudIconButton(
@@ -1758,13 +1909,20 @@ private struct RecordingControlHUDContent: View {
     }
 }
 
-private final class RecordingControlHUDPanel: NSPanel {
-    private let viewModel: RecordingHUDViewModel
+final class RecordingControlHUDPanel: NSPanel {
+    let viewModel: RecordingHUDViewModel
     private let hosting: NSHostingView<RecordingControlHUDContent>
+    private var hoverTimer: Timer?
+    private var userAnchorCenter: NSPoint
+    private var pendingMouseDown: NSEvent?
+    private var dragStartMouse: NSPoint = .zero
+    private var dragStartOrigin: NSPoint = .zero
+    private var isDraggingWindow = false
 
     init(recorder: ScreenRecorder, screen: NSScreen, regionRect: CGRect) {
-        self.viewModel = RecordingHUDViewModel(recorder: recorder)
-        let hostingView = NSHostingView(rootView: RecordingControlHUDContent(vm: viewModel))
+        let vm = RecordingHUDViewModel(recorder: recorder)
+        self.viewModel = vm
+        let hostingView = NSHostingView(rootView: RecordingControlHUDContent(vm: vm))
         self.hosting = hostingView
         let fit = hostingView.fittingSize
         let width = max(290, fit.width)
@@ -1784,6 +1942,8 @@ private final class RecordingControlHUDPanel: NSPanel {
         )
 
         let rect = NSRect(x: targetX, y: targetY, width: width, height: height)
+        self.userAnchorCenter = NSPoint(x: rect.midX, y: rect.midY)
+
         super.init(
             contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -1796,26 +1956,124 @@ private final class RecordingControlHUDPanel: NSPanel {
         self.isOpaque = false
         self.backgroundColor = .clear
         self.hasShadow = true
-        self.isMovableByWindowBackground = true
+        // Handle dragging reliably inside sendEvent(_:) so buttons & collapsed orb drag cleanly anywhere
+        self.isMovableByWindowBackground = false
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         self.contentView = hostingView
 
-        viewModel.onLayoutChange = { [weak self] in
-            self?.relayoutPreservingBottomCenter()
+        vm.onLayoutChange = { [weak self] in
+            self?.relayoutPreservingAnchor()
+        }
+
+        // Poll mouse location cleanly at 5Hz so hover stays rock-solid even on nonactivating panel resizes
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.updateHoverState()
         }
     }
 
-    private func relayoutPreservingBottomCenter() {
+    deinit {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+    }
+
+    override func close() {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        super.close()
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            pendingMouseDown = event
+            dragStartMouse = NSEvent.mouseLocation
+            dragStartOrigin = frame.origin
+            isDraggingWindow = false
+            return
+
+        case .leftMouseDragged:
+            let cur = NSEvent.mouseLocation
+            let dx = cur.x - dragStartMouse.x
+            let dy = cur.y - dragStartMouse.y
+            if !isDraggingWindow && hypot(dx, dy) > 4.0 {
+                isDraggingWindow = true
+                pendingMouseDown = nil
+                viewModel.isDragging = true
+                viewModel.cancelAutoCollapse()
+            }
+            if isDraggingWindow {
+                let rawOrigin = NSPoint(x: dragStartOrigin.x + dx, y: dragStartOrigin.y + dy)
+                let clamped = clampOriginToScreen(rawOrigin, windowSize: frame.size, referencePoint: cur)
+                setFrameOrigin(clamped)
+                userAnchorCenter = NSPoint(x: frame.midX, y: frame.midY)
+            }
+            return
+
+        case .leftMouseUp:
+            if isDraggingWindow {
+                isDraggingWindow = false
+                viewModel.isDragging = false
+                updateHoverState()
+                return
+            }
+            if !viewModel.isExpanded {
+                pendingMouseDown = nil
+                viewModel.expandFromUserAction()
+                updateHoverState()
+                return
+            }
+            if let down = pendingMouseDown {
+                pendingMouseDown = nil
+                super.sendEvent(down)
+            }
+            super.sendEvent(event)
+            return
+
+        default:
+            super.sendEvent(event)
+        }
+    }
+
+    func updateHoverState(mousePoint: NSPoint? = nil) {
+        let mouse = mousePoint ?? NSEvent.mouseLocation
+        let hitRect = frame.insetBy(dx: -8, dy: -8)
+        let inside = isDraggingWindow || hitRect.contains(mouse)
+        viewModel.setHovered(inside)
+    }
+
+    func relayoutPreservingAnchor() {
+        hosting.invalidateIntrinsicContentSize()
+        hosting.layoutSubtreeIfNeeded()
         let fit = hosting.fittingSize
-        let newW = max(290, fit.width)
-        let newH = max(46, fit.height)
-        let old = frame
-        let midX = old.midX
-        let minY = old.minY
-        let screenVisible = screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? old
-        let x = min(max(screenVisible.minX + 12, midX - newW / 2), screenVisible.maxX - newW - 12)
-        let y = min(max(screenVisible.minY + 12, minY), screenVisible.maxY - newH - 12)
+        let newW: CGFloat
+        let newH: CGFloat
+        if viewModel.isExpanded {
+            newW = max(290, fit.width)
+            newH = max(46, fit.height)
+        } else {
+            newW = max(56, fit.width)
+            newH = max(56, fit.height)
+        }
+
+        let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(userAnchorCenter) })
+            ?? screen
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let visible = targetScreen?.visibleFrame ?? frame
+        let rawOrigin = NSPoint(x: userAnchorCenter.x - newW / 2, y: userAnchorCenter.y - newH / 2)
+        let x = min(max(visible.minX + 12, rawOrigin.x), visible.maxX - newW - 12)
+        let y = min(max(visible.minY + 12, rawOrigin.y), visible.maxY - newH - 12)
         setFrame(NSRect(x: x, y: y, width: newW, height: newH), display: true)
+    }
+
+    private func clampOriginToScreen(_ origin: NSPoint, windowSize: NSSize, referencePoint: NSPoint) -> NSPoint {
+        let activeScreen = NSScreen.screens.first(where: { $0.frame.contains(referencePoint) })
+            ?? screen
+            ?? NSScreen.main
+        guard let visible = activeScreen?.visibleFrame else { return origin }
+        let x = min(max(visible.minX + 8, origin.x), visible.maxX - windowSize.width - 8)
+        let y = min(max(visible.minY + 8, origin.y), visible.maxY - windowSize.height - 8)
+        return NSPoint(x: x, y: y)
     }
 
     override var canBecomeKey: Bool { false }
